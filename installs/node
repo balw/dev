@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+
+# Installs the latest LTS Node with fnm (from packages/bundle) and makes it the default,
+# so npx is available for `balw skills` on a fresh machine. Safe to rerun.
+set -euo pipefail
+
+if ! command -v fnm >/dev/null 2>&1; then
+    echo "fnm not found, skipping node install (run brew bundle first)" >&2
+    exit 1
+fi
+
+fnm install --lts
+fnm default lts-latest

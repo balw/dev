@@ -20,7 +20,7 @@ Run `install-pkgs` first so everything (including herdr) is installed before con
 - `./install-pkgs` installs Homebrew if needed, runs `brew bundle` on `packages/bundle`, then runs every script in `installs/`.
   - `./install-pkgs plannotator` only runs scripts matching `plannotator` (and skips the Brewfile).
 - `./balw package ...` manages the Brewfile (see below).
-- `./update-configs` copies the configs in this repo onto the machine.
+- `./update-configs` symlinks `.zshrc` and `.config/*` (with GNU Stow) and copies the Claude Code and herdr configs onto the machine.
 
 Both take `--dry` to show what they would do without doing it.
 
@@ -43,7 +43,7 @@ Brew formulas and casks live in `packages/bundle`, a Brewfile that `balw package
 
 | Tool | Install | Config |
 | --- | --- | --- |
-| zsh + zinit | — | `.config/.zshrc` → `~/.zshrc` |
+| zsh + zinit | — | `.config/.zshrc` → `~/.zshrc` (symlink) |
 | Starship | `packages/bundle` | `.config/starship.toml` |
 | tmux | `packages/bundle` | `.config/tmux/` |
 | Ghostty | `packages/bundle` | `.config/ghostty/` |
@@ -52,21 +52,22 @@ Brew formulas and casks live in `packages/bundle`, a Brewfile that `balw package
 | herdr | `packages/bundle` | `herdr/config.toml` → `~/.config/herdr/config.toml` |
 | rtk | `packages/bundle` | — (set up by `update-configs`) |
 | Plannotator | `installs/plannotator` | — |
-| fnm, Composer, Obsidian, Raycast, Nerd Font | `packages/bundle` | — |
+| Node (LTS, via fnm; needed by `balw skills`) | `installs/node` | — |
+| fnm, Stow, Composer, Obsidian, Raycast, Nerd Font | `packages/bundle` | — |
 
 ## Checking the setup
 
-`./balw doctor` is read-only. It checks that everything in `packages/bundle` is installed, that skills are linked and the lockfile matches `skills/`, and that deployed configs match the repo (`settings.json` is compared ignoring hooks, since herdr and rtk add those). It exits 1 on a failure and prints warnings for drift. Run it before `update-configs` to see what would be overwritten.
+`./balw doctor` is read-only. It checks that everything in `packages/bundle` is installed, that skills are linked and the lockfile matches `skills/`, that `.zshrc` and `.config/*` are symlinks into the repo, and that copied configs match it (`settings.json` is compared ignoring hooks, since herdr and rtk add those). It exits 1 on a failure and prints warnings for drift. Run it before `update-configs` to see what would be overwritten.
 
 ## Making changes
 
-Edit files in this repo, then run `./update-configs`. Don't edit the copies in `~/.config` directly — they get overwritten.
+`~/.zshrc` and everything from `.config/` are symlinks into this repo, so editing either side is the same edit. The Claude Code and herdr configs are copies: edit them here and run `./update-configs`.
 
 - **New brew package:** `./balw package add <name> [cask]`.
 - **New non-brew tool:** add an executable script to `installs/` (`chmod +x`).
-- **New config folder:** add it under `.config/` and it gets copied automatically.
+- **New config folder:** add it under `.config/` and `update-configs` stows it automatically.
 
-`update-configs` replaces each folder in `~/.config` that has a matching folder in `.config/`, so anything not in the repo is lost.
+`update-configs` replaces any real file or folder in `~/.config` that has a match in `.config/` with a symlink, so anything in that copy that isn't in the repo is lost. Run `./balw doctor` first to spot copies.
 
 ## Agent instructions and subagents
 

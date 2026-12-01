@@ -36,18 +36,6 @@ execute() {
 log "--------- dev-env ---------"
 
 cd "$script_dir"
-copy_dir() {
-    pushd "$1" >/dev/null
-    to=$2
-
-    dirs=$(find . -maxdepth 1 -mindepth 1 -type d)
-    for dir in $dirs; do
-        execute rm -rf "$to/$dir"
-        execute cp -r "$dir" "$to/$dir"
-    done
-    popd >/dev/null
-}
-
 copy_file() {
     from=$1
     to=$2
@@ -55,13 +43,35 @@ copy_file() {
     execute cp "$from" "$to"
 }
 
+# Replace a deployed copy with a link into the repo; leaves existing repo links alone
+remove_copy() {
+    if [[ -e "$1" || -L "$1" ]] && ! { [[ -L "$1" ]] && [[ "$1" -ef "$2" ]]; }; then
+        execute rm -rf "$1"
+    fi
+}
+
 # ~/.config does not exist on a fresh machine
 execute mkdir -p "$XDG_CONFIG_HOME"
 
-copy_file "$script_dir/.config/.zshrc" "$HOME/.zshrc"
-copy_file "$script_dir/.config/starship.toml" "$XDG_CONFIG_HOME/starship.toml"
+# .zshrc goes to $HOME, not $XDG_CONFIG_HOME, so it gets a plain link instead of stow
+remove_copy "$HOME/.zshrc" "$script_dir/.config/.zshrc"
+execute ln -sfn "$script_dir/.config/.zshrc" "$HOME/.zshrc"
 
-copy_dir .config "$XDG_CONFIG_HOME"
+# Everything else in .config/ is linked into $XDG_CONFIG_HOME with stow (directories as whole-dir links)
+# On a fresh machine brew isn't on PATH until the new .zshrc is loaded
+if ! command -v brew >/dev/null 2>&1; then
+    for brew in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+        [[ -x "$brew" ]] && eval "$("$brew" shellenv)" && break
+    done
+fi
+if ! command -v stow >/dev/null 2>&1; then
+    echo "stow not found; run ./install-pkgs first" >&2
+    exit 1
+fi
+for item in "$script_dir"/.config/*; do
+    remove_copy "$XDG_CONFIG_HOME/$(basename "$item")" "$item"
+done
+execute stow --restow -d "$script_dir" -t "$XDG_CONFIG_HOME" --ignore='\.zshrc' .config
 
 # Claude Code reads ~/.claude, not $XDG_CONFIG_HOME
 execute mkdir -p "$HOME/.claude"
