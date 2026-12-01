@@ -17,7 +17,7 @@ Run `install-pkgs` first so everything (including herdr) is installed before con
 
 ## Scripts
 
-- `./install-pkgs` installs Homebrew if needed, runs `brew bundle` on `packages/bundle`, then runs every script in `installs/` and `skills/vendor/`.
+- `./install-pkgs` installs Homebrew if needed, runs `brew bundle` on `packages/bundle`, then runs every script in `installs/`.
   - `./install-pkgs plannotator` only runs scripts matching `plannotator` (and skips the Brewfile).
 - `./balw package ...` manages the Brewfile (see below).
 - `./update-configs` copies the configs in this repo onto the machine.
@@ -52,7 +52,7 @@ Brew formulas and casks live in `packages/bundle`, a Brewfile that `balw package
 | opencode | `installs/opencode` | `opencode/` → `~/.config/opencode/` |
 | herdr | `packages/bundle` | `herdr/config.toml` → `~/.config/herdr/config.toml` |
 | rtk | `packages/bundle` | — (set up by `update-configs`) |
-| Plannotator | `skills/vendor/plannotator` | — |
+| Plannotator | `installs/plannotator` | — |
 | fnm, Composer, Obsidian, Raycast, Nerd Font | `packages/bundle` | — |
 
 ## Making changes
@@ -88,12 +88,22 @@ opencode gets rtk's plugin (`rtk init -g --opencode`) and reads the same `RTK.md
 
 ## Claude Code skills
 
-Skills live in `skills/`:
+My own skills live in `skills/<name>/SKILL.md`, one folder each. `./balw skills link` (run by `update-configs`) symlinks each one into `~/.claude/skills/<name>`, so edits are live without rerunning anything.
 
-- `skills/custom/<name>/SKILL.md`: skills I've written. `update-configs` copies each folder to `~/.claude/skills/<name>`.
-- `skills/vendor/<name>`: an install script for someone else's skill, usually their own installer. `install-pkgs` runs these. Rerun `./install-pkgs <name>` to update one.
+It only manages links that point into this repo. If `~/.claude/skills/<name>` is already a real directory or links somewhere else, it's reported and left alone. Links whose skill folder was deleted from the repo are removed.
 
-`update-configs` only replaces skill folders that exist in `skills/custom/`, so vendor skills in `~/.claude/skills` are left alone. Don't give a custom skill the same name as a vendor one.
+Third-party skills are fetched with the [skills CLI](https://github.com/vercel-labs/skills) (`npx skills`) and tracked in `skills/.skill-lock.json`:
+
+```sh
+./balw skills add mattpocock/skills handoff   # fetch into skills/, lock, and link
+./balw skills update [name...]                # refresh locked skills, then review and commit the diff
+./balw skills remove handoff                  # delete from skills/ and the lockfile
+./balw skills list                            # locked skills with their source, plus local ones
+```
+
+The CLI runs in a scratch `$HOME` and only the results are copied into `skills/`. Left alone it would replace the symlinks in `~/.claude/skills` with its own. This needs `npx`, so on a new machine run `fnm install --lts` first.
+
+Plannotator isn't a plain skill (its installer also puts a binary in `~/.local/bin`), so it's an install script, `installs/plannotator`. Rerun `./install-pkgs plannotator` to update it.
 
 ## Claude Code, opencode and herdr
 

@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# balw: manage this dev environment. Currently: package management (macOS, Homebrew).
+# balw: manage this dev environment. Currently: package management (macOS, Homebrew) and agent skills.
 
 set -u
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 bundle="$script_dir/packages/bundle"
+skills_dir="$script_dir/skills"
+claude_skills="$HOME/.claude/skills"
+skills_lock="$script_dir/skills/.skill-lock.json"
 dry="0"
 
 if ! command -v brew >/dev/null 2>&1; then
@@ -41,6 +44,12 @@ Usage: balw [--dry] <command>
   balw package list                     list packages with install status
   balw package update                   brew update, then install and upgrade everything listed
   balw package check                    show listed packages that are not installed
+
+  balw skills link                      symlink each skills/<name> into ~/.claude/skills/<name>
+  balw skills add <source> <skill>...   fetch third-party skills (e.g. owner/repo) into skills/ and lock them
+  balw skills update [name...]          refresh locked skills; review and commit the diff
+  balw skills remove <name>             delete a skill from skills/ and the lockfile
+  balw skills list                      locked skills with their source (and unlocked local ones)
 
 --dry prints what would happen without installing or editing anything.
 USAGE
@@ -185,6 +194,221 @@ cmd_package() {
     esac
 }
 
+# Link each skills/<name> (a folder with SKILL.md) into ~/.claude/skills/<name>.
+# Only touches links that point into this repo; real directories and foreign links are reported and left alone.
+cmd_skills_link() {
+    execute mkdir -p "$claude_skills" || die "cannot create $claude_skills"
+    local src name dest current linked=0 skipped=0 pruned=0
+
+    for src in "$skills_dir"/*/; do
+        [[ -f "${src}SKILL.md" ]] || continue
+        src="${src%/}"
+        name="$(basename "$src")"
+        dest="$claude_skills/$name"
+
+        if [[ -L "$dest" ]]; then
+            current="$(readlink "$dest")"
+            if [[ "$current" == "$src" ]]; then
+                continue
+            elif [[ "$current" == "$skills_dir"/* ]]; then
+                execute ln -sfn "$src" "$dest" && linked=$((linked + 1))
+            else
+                echo "skipped $name: $dest links to $current (not this repo); remove it to link" >&2
+                skipped=$((skipped + 1))
+            fi
+        elif [[ -e "$dest" ]]; then
+            echo "skipped $name: $dest is a real directory or file (installed by something else?); remove it to link" >&2
+            skipped=$((skipped + 1))
+        else
+            execute ln -s "$src" "$dest" && linked=$((linked + 1))
+        fi
+    done
+
+    # Drop links into this repo whose skill folder was removed
+    for dest in "$claude_skills"/*; do
+        [[ -L "$dest" ]] || continue
+        current="$(readlink "$dest")"
+        if [[ "$current" == "$skills_dir"/* && ! -e "$dest" ]]; then
+            execute rm "$dest" && pruned=$((pruned + 1))
+        fi
+    done
+
+    echo "skills: $linked linked, $pruned pruned, $skipped skipped"
+}
+
+skills_lock_init() {
+    [[ -f "$skills_lock" ]] || echo '{"version":3,"skills":{},"dismissed":{}}' >"$skills_lock"
+}
+
+skills_locked_names() {
+    [[ -f "$skills_lock" ]] && jq -r '.skills | keys[]' "$skills_lock"
+    return 0
+}
+
+# Run the skills CLI in a scratch HOME. It replaces ~/.claude/skills/<name> with its own links,
+# which would break ours, so the repo is only ever fed from the scratch copy.
+# usage: skills_cli <scratch> <args...>
+skills_cli() {
+    local scratch="$1" token cache
+    shift
+    command -v npx >/dev/null 2>&1 || die "npx not found (install node: fnm install --lts)"
+    command -v jq >/dev/null 2>&1 || die "jq not found (balw package add jq)"
+    token="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+    [[ -z "$token" ]] && command -v gh >/dev/null 2>&1 && token="$(gh auth token 2>/dev/null || true)"
+    cache="$(npm config get cache)"
+    (
+        cd "$scratch" || exit 1
+        unset XDG_STATE_HOME
+        HOME="$scratch" npm_config_cache="$cache" DISABLE_TELEMETRY=1 GITHUB_TOKEN="$token" \
+            npx --yes skills "$@" </dev/null
+    )
+}
+
+cmd_skills_add() {
+    local source="${1:-}"
+    [[ -n "$source" && $# -ge 2 ]] || die "usage: balw skills add <source> <skill>... (e.g. mattpocock/skills handoff)"
+    shift
+    local sflags=() name
+    for name in "$@"; do sflags+=(-s "$name"); done
+
+    if [[ $dry == "1" ]]; then
+        log "would run: npx skills add $source -g -a claude-code -y ${sflags[*]} (in a scratch HOME), copy into skills/, update the lockfile and link"
+        return 0
+    fi
+
+    local scratch added
+    scratch="$(mktemp -d)" || return 1
+    mkdir -p "$scratch/.claude/skills"
+    skills_lock_init
+    if ! skills_cli "$scratch" add "$source" -g -a claude-code -y "${sflags[@]}"; then
+        rm -rf "$scratch"
+        die "skills add failed; skills/ unchanged"
+    fi
+
+    added="$(jq -r '.skills | keys[]' "$scratch/.agents/.skill-lock.json" 2>/dev/null)"
+    [[ -n "$added" ]] || { rm -rf "$scratch"; die "no skills were installed"; }
+
+    # Refuse to overwrite a skill of mine that isn't from a lockfile entry
+    for name in $added; do
+        if [[ -e "$skills_dir/$name" ]] && ! skills_locked_names | grep -qxF "$name"; then
+            rm -rf "$scratch"
+            die "skills/$name exists and isn't a locked skill; rename or remove it first"
+        fi
+    done
+
+    local tmp
+    for name in $added; do
+        rm -rf "${skills_dir:?}/$name"
+        cp -RL "$scratch/.claude/skills/$name" "$skills_dir/$name" || { rm -rf "$scratch"; die "copy of $name failed"; }
+        echo "added skills/$name"
+    done
+    tmp="$(mktemp)"
+    jq --slurpfile n "$scratch/.agents/.skill-lock.json" '.skills += $n[0].skills' "$skills_lock" >"$tmp" &&
+        cat "$tmp" >"$skills_lock"
+    rm -rf "$scratch" "$tmp"
+    cmd_skills_link
+    echo "Review and commit skills/"
+}
+
+cmd_skills_update() {
+    local names=() name
+    if [[ $# -gt 0 ]]; then
+        for name in "$@"; do
+            skills_locked_names | grep -qxF "$name" || die "$name is not in the lockfile"
+            names+=("$name")
+        done
+    else
+        while IFS= read -r name; do names+=("$name"); done < <(skills_locked_names)
+    fi
+    if [[ ${#names[@]} -eq 0 ]]; then
+        echo "No locked skills"
+        return 0
+    fi
+
+    if [[ $dry == "1" ]]; then
+        log "would run: npx skills update -g -y ${names[*]} (in a scratch HOME) and copy changes into skills/"
+        return 0
+    fi
+
+    local scratch tmp changed=()
+    scratch="$(mktemp -d)" || return 1
+    mkdir -p "$scratch/.agents" "$scratch/.claude/skills"
+    cp "$skills_lock" "$scratch/.agents/.skill-lock.json"
+    for name in "${names[@]}"; do
+        [[ -d "$skills_dir/$name" ]] && cp -R "$skills_dir/$name" "$scratch/.claude/skills/$name"
+    done
+
+    if ! skills_cli "$scratch" update -g -y "${names[@]}"; then
+        rm -rf "$scratch"
+        die "skills update failed; skills/ unchanged"
+    fi
+
+    tmp="$(mktemp -d)"
+    for name in "${names[@]}"; do
+        [[ -f "$scratch/.claude/skills/$name/SKILL.md" ]] || continue
+        rm -rf "${tmp:?}/$name"
+        cp -RL "$scratch/.claude/skills/$name" "$tmp/$name"
+        if ! diff -rq "$tmp/$name" "$skills_dir/$name" >/dev/null 2>&1; then
+            rm -rf "${skills_dir:?}/$name"
+            cp -R "$tmp/$name" "$skills_dir/$name"
+            changed+=("$name")
+        fi
+    done
+    # cat, not mv: keeps the file in place
+    cat "$scratch/.agents/.skill-lock.json" >"$skills_lock"
+    rm -rf "$scratch" "$tmp"
+
+    if [[ ${#changed[@]} -gt 0 ]]; then
+        echo "Updated: ${changed[*]}. Review and commit skills/"
+    else
+        echo "Skills are up to date"
+    fi
+}
+
+cmd_skills_remove() {
+    local name="${1:-}"
+    [[ -n "$name" ]] || die "usage: balw skills remove <name>"
+    [[ -d "$skills_dir/$name" ]] || die "skills/$name does not exist"
+    execute rm -rf "${skills_dir:?}/$name"
+    if skills_locked_names | grep -qxF "$name"; then
+        if [[ $dry == "1" ]]; then
+            log "would remove $name from the lockfile"
+        else
+            local tmp
+            tmp="$(mktemp)"
+            jq --arg n "$name" 'del(.skills[$n])' "$skills_lock" >"$tmp" && cat "$tmp" >"$skills_lock"
+            rm -f "$tmp"
+        fi
+    fi
+    cmd_skills_link
+}
+
+cmd_skills_list() {
+    local src name
+    for src in "$skills_dir"/*/; do
+        [[ -f "${src}SKILL.md" ]] || continue
+        name="$(basename "$src")"
+        if skills_locked_names | grep -qxF "$name"; then
+            printf '%-30s %s\n' "$name" "$(jq -r --arg n "$name" '.skills[$n].source' "$skills_lock")"
+        else
+            printf '%-30s %s\n' "$name" "(local)"
+        fi
+    done
+}
+
+cmd_skills() {
+    local sub="${1:-}"
+    shift || true
+    case "$sub" in
+        link) cmd_skills_link "$@" ;;
+        add) cmd_skills_add "$@" ;;
+        update) cmd_skills_update "$@" ;;
+        remove | rm) cmd_skills_remove "$@" ;;
+        list | ls) cmd_skills_list "$@" ;;
+        *) usage; exit 1 ;;
+    esac
+}
+
 args=()
 for a in "$@"; do
     if [[ "$a" == "--dry" ]]; then dry="1"; else args+=("$a"); fi
@@ -195,6 +419,7 @@ cmd="${1:-}"
 shift || true
 case "$cmd" in
     package | pkg) cmd_package "$@" ;;
+    skills | skill) cmd_skills "$@" ;;
     help | -h | --help | "") usage ;;
     *) usage; exit 1 ;;
 esac

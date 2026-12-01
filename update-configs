@@ -74,9 +74,10 @@ for agent in "$script_dir"/claude/agents/*.md; do
     copy_file "$agent" "$HOME/.claude/agents/$(basename "$agent")"
 done
 
-# Replaces only the skill folders that exist in skills/custom; vendor skills are left alone
-execute mkdir -p "$HOME/.claude/skills"
-copy_dir skills/custom "$HOME/.claude/skills"
+# Symlinks skills/<name> into ~/.claude/skills; leaves anything else in there alone
+balw_args=()
+[[ $dry == "1" ]] && balw_args+=(--dry)
+"$script_dir/balw" ${balw_args[@]+"${balw_args[@]}"} skills link
 
 # herdr's config dir also holds sockets, logs and sessions, so copy only the config file
 execute mkdir -p "$XDG_CONFIG_HOME/herdr"
