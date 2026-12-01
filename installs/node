@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 
-# Installs the latest LTS Node with fnm (from packages/bundle) and makes it the default,
+# Installs Node with fnm (from packages/bundle) and makes it the default,
 # so npx is available for `balw skills` on a fresh machine. Safe to rerun.
+# Pinned to a major version: `--lts` would move the default whenever a new LTS ships.
 set -euo pipefail
+
+NODE_MAJOR=24
 
 if ! command -v fnm >/dev/null 2>&1; then
     echo "fnm not found, skipping node install (run brew bundle first)" >&2
     exit 1
 fi
 
-fnm install --lts
-fnm default lts-latest
+fnm install "$NODE_MAJOR"
+fnm default "$NODE_MAJOR"
