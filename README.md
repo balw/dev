@@ -2,6 +2,27 @@
 
 My macOS dev environment: install scripts and dotfiles.
 
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `./install-pkgs` | Install Homebrew if needed, `brew bundle` from `packages/bundle`, then run every script in `installs/` |
+| `./install-pkgs <filter>` | Only run `installs/` scripts matching `<filter>` (skips the Brewfile) |
+| `./update-configs` | Symlink `.zshrc` and `.config/*`, copy Claude Code and herdr configs, link skills, set up herdr and rtk hooks |
+| `./balw package add <name> [brew\|cask]` | Install and add to `packages/bundle` (default: `brew`) |
+| `./balw package remove <name>` | Remove from `packages/bundle`; asks before uninstalling |
+| `./balw package list` | Every listed package with install status |
+| `./balw package update` | `brew update`, then install and upgrade everything listed |
+| `./balw package check` | Listed packages that aren't installed |
+| `./balw skills link` | Symlink each `skills/<name>` into `~/.claude/skills/<name>` |
+| `./balw skills add <source> <skill>...` | Fetch third-party skills into `skills/` and lock them |
+| `./balw skills update [name...]` | Refresh locked skills |
+| `./balw skills remove <name>` | Delete a skill from `skills/` and the lockfile |
+| `./balw skills list` | Locked skills with their source, plus local ones |
+| `./balw doctor` | Read-only check of packages, skills and deployed configs |
+
+`install-pkgs`, `update-configs` and every `balw` command take `--dry` to show what they would do without doing it.
+
 ## Setup on a new Mac
 
 Clone into `~/dev` (the zsh config expects zinit at `~/dev/zinit`):
@@ -13,16 +34,7 @@ cd ~/dev
 ./update-configs
 ```
 
-Run `install-pkgs` first so everything (including herdr) is installed before configs are copied. Then open a new terminal.
-
-## Scripts
-
-- `./install-pkgs` installs Homebrew if needed, runs `brew bundle` on `packages/bundle`, then runs every script in `installs/`.
-  - `./install-pkgs plannotator` only runs scripts matching `plannotator` (and skips the Brewfile).
-- `./balw package ...` manages the Brewfile (see below).
-- `./update-configs` symlinks `.zshrc` and `.config/*` (with GNU Stow) and copies the Claude Code and herdr configs onto the machine.
-
-Both take `--dry` to show what they would do without doing it.
+Run `install-pkgs` first so everything (including Stow, herdr and Node) is installed before configs are deployed. Then open a new terminal.
 
 ## Packages
 
@@ -100,13 +112,13 @@ Third-party skills are fetched with the [skills CLI](https://github.com/vercel-l
 ./balw skills list                            # locked skills with their source, plus local ones
 ```
 
-The CLI runs in a scratch `$HOME` and only the results are copied into `skills/`. Left alone it would replace the symlinks in `~/.claude/skills` with its own. This needs `npx`, so on a new machine run `fnm install --lts` first.
+The CLI runs in a scratch `$HOME` and only the results are copied into `skills/`. Left alone it would replace the symlinks in `~/.claude/skills` with its own. This needs `npx` and `jq`; `installs/node` sets up Node via fnm during `install-pkgs`.
 
 Plannotator isn't a plain skill (its installer also puts a binary in `~/.local/bin`), so it's an install script, `installs/plannotator`. Rerun `./install-pkgs plannotator` to update it.
 
 ## Claude Code and herdr
 
-`update-configs` copies `claude/settings.json` and `claude/statusline-command.sh` (the status line script it points to) into `~/.claude/`, then runs `herdr integration install claude`, which lets herdr track Claude sessions running in its panes.
+`update-configs` copies `claude/settings.json`, `claude/statusline-command.sh` (the status line script it points to), `claude/CLAUDE.md`, `agents/AGENTS.md` and `claude/agents/*.md` into `~/.claude/`, then runs `herdr integration install claude`, which lets herdr track Claude sessions running in its panes.
 
 The hook isn't stored in `claude/settings.json` because it contains a path specific to the machine. It's added back every time `update-configs` runs, along with rtk's hook, so your live `settings.json` will have more entries than the repo copy.
 
