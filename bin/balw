@@ -1,20 +1,34 @@
 #!/usr/bin/env bash
-# balw: manage this dev environment. Currently: package management (macOS, Homebrew) and agent skills.
+# balw: set up and manage this dev environment (macOS, Homebrew): installs, configs, packages, agent skills.
 
 set -u
 
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-bundle="$script_dir/packages/bundle"
-skills_dir="$script_dir/skills"
+# Follow symlinks (e.g. one in ~/.local/bin) back to bin/balw; the repo is its parent.
+self="${BASH_SOURCE[0]}"
+while [[ -L "$self" ]]; do
+    self_dir="$(cd -P "$(dirname "$self")" && pwd)"
+    self="$(readlink "$self")"
+    [[ "$self" == /* ]] || self="$self_dir/$self"
+done
+repo_dir="$(cd -P "$(dirname "$self")/.." && pwd)"
+unset self self_dir
+
+bundle="$repo_dir/packages/bundle"
+skills_dir="$repo_dir/skills"
 claude_skills="$HOME/.claude/skills"
-skills_lock="$script_dir/skills/.skill-lock.json"
+skills_lock="$repo_dir/skills/.skill-lock.json"
 dry="0"
 
-if ! command -v brew >/dev/null 2>&1; then
+# On a fresh machine brew isn't on PATH until the new .zshrc is loaded
+load_brew() {
+    command -v brew >/dev/null 2>&1 && return 0
+    local b
     for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do
-        [[ -x "$b" ]] && eval "$("$b" shellenv)" && break
+        [[ -x "$b" ]] && eval "$("$b" shellenv)" && return 0
     done
-fi
+    return 1
+}
+load_brew
 
 log() {
     if [[ $dry == "1" ]]; then
@@ -39,6 +53,11 @@ usage() {
     cat <<'USAGE'
 Usage: balw [--dry] <command>
 
+  balw install [filter]                 install Homebrew, brew bundle, then every executable in installs/
+                                        (a filter only runs installs/ scripts matching it, skipping brew bundle)
+  balw configs                          symlink .zshrc and .config/*, copy Claude Code and herdr configs,
+                                        link skills, add herdr and rtk hooks
+
   balw package add <name> [brew|cask]   install and add to packages/bundle (default: brew)
   balw package remove <name>            remove from packages/bundle; asks before uninstalling
   balw package list                     list packages with install status
@@ -58,7 +77,7 @@ USAGE
 }
 
 need_brew() {
-    command -v brew >/dev/null 2>&1 || die "Homebrew not found; run ./install-pkgs first"
+    command -v brew >/dev/null 2>&1 || die "Homebrew not found; run balw install first"
 }
 
 # Entries as "type name" lines, e.g. `cask ghostty`.
@@ -192,7 +211,7 @@ bad() { echo "  ✗ $*"; doctor_fails=$((doctor_fails + 1)); }
 doctor_packages() {
     echo "Packages"
     if ! command -v brew >/dev/null 2>&1; then
-        bad "Homebrew is not installed (run ./install-pkgs)"
+        bad "Homebrew is not installed (run balw install)"
         return
     fi
     ok "Homebrew is installed"
@@ -206,13 +225,13 @@ doctor_packages() {
         ok "Everything in packages/bundle is installed"
     else
         while IFS= read -r line; do bad "$line"; done <<<"$missing"
-        echo "    fix: ./install-pkgs"
+        echo "    fix: balw install"
     fi
     local cmd
     for cmd in npx jq; do
         if command -v "$cmd" >/dev/null 2>&1; then ok "$cmd is available"; else warn "$cmd not found (needed by balw skills; fnm install --lts for node)"; fi
     done
-    if command -v plannotator >/dev/null 2>&1; then ok "plannotator is installed"; else warn "plannotator not found (./install-pkgs plannotator)"; fi
+    if command -v plannotator >/dev/null 2>&1; then ok "plannotator is installed"; else warn "plannotator not found (balw install plannotator)"; fi
 }
 
 doctor_skills() {
@@ -230,11 +249,11 @@ doctor_skills() {
         if [[ -L "$dest" && "$(readlink "$dest")" == "${src%/}" ]]; then
             ok "$name is linked"
         elif [[ -L "$dest" ]]; then
-            warn "$name: $dest links to $(readlink "$dest"), not this repo (fix: remove it, ./balw skills link)"
+            warn "$name: $dest links to $(readlink "$dest"), not this repo (fix: remove it, balw skills link)"
         elif [[ -e "$dest" ]]; then
-            warn "$name: $dest is a real directory, not a link (fix: remove it, ./balw skills link)"
+            warn "$name: $dest is a real directory, not a link (fix: remove it, balw skills link)"
         else
-            warn "$name is not linked (fix: ./balw skills link)"
+            warn "$name is not linked (fix: balw skills link)"
         fi
     done
     [[ $n -eq 0 ]] && ok "No skills in skills/ yet"
@@ -243,18 +262,18 @@ doctor_skills() {
         [[ -L "$dest" ]] || continue
         current="$(readlink "$dest")"
         if [[ "$current" == "$skills_dir"/* && ! -e "$dest" ]]; then
-            warn "broken link $dest (fix: ./balw skills link)"
+            warn "broken link $dest (fix: balw skills link)"
         fi
     done
 
     if command -v jq >/dev/null 2>&1; then
         while IFS= read -r name; do
-            [[ -f "$skills_dir/$name/SKILL.md" ]] || bad "$name is in the lockfile but skills/$name is missing (fix: ./balw skills add, or remove the lock entry)"
+            [[ -f "$skills_dir/$name/SKILL.md" ]] || bad "$name is in the lockfile but skills/$name is missing (fix: balw skills add, or remove the lock entry)"
         done < <(skills_locked_names)
     fi
 
     local dirty
-    dirty="$(git -C "$script_dir" status --porcelain -- skills 2>/dev/null)"
+    dirty="$(git -C "$repo_dir" status --porcelain -- skills 2>/dev/null)"
     if [[ -n "$dirty" ]]; then
         warn "Uncommitted changes in skills/:"
         sed 's/^/      /' <<<"$dirty"
@@ -266,62 +285,62 @@ doctor_skills() {
 # Compare a repo file with its deployed copy.
 doctor_file() { # label repo-file deployed-file
     if [[ ! -e "$3" ]]; then
-        warn "$1 is not deployed (fix: ./update-configs)"
+        warn "$1 is not deployed (fix: balw configs)"
     elif cmp -s "$2" "$3"; then
         ok "$1 matches"
     else
-        warn "$1 differs from the repo (edited in place? copy changes back, or ./update-configs)"
+        warn "$1 differs from the repo (edited in place? copy changes back, or balw configs)"
     fi
 }
 
-# Check that a deployed path is a symlink to its repo file or directory (as set up by stow / update-configs).
+# Check that a deployed path is a symlink to its repo file or directory (as set up by balw configs).
 doctor_link() { # label repo-path deployed-path
     if [[ -L "$3" && "$3" -ef "$2" ]]; then
         ok "$1 is linked"
     elif [[ -L "$3" ]]; then
-        warn "$1: $3 links to $(readlink "$3"), not this repo (fix: ./update-configs)"
+        warn "$1: $3 links to $(readlink "$3"), not this repo (fix: balw configs)"
     elif [[ -e "$3" ]]; then
-        warn "$1: $3 is a copy, not a link (fix: ./update-configs, after copying over any edits you want to keep)"
+        warn "$1: $3 is a copy, not a link (fix: balw configs, after copying over any edits you want to keep)"
     else
-        warn "$1 is not deployed (fix: ./update-configs)"
+        warn "$1 is not deployed (fix: balw configs)"
     fi
 }
 
 doctor_configs() {
     echo "Configs"
     local xdg="${XDG_CONFIG_HOME:-$HOME/.config}" item agent
-    doctor_link ".zshrc" "$script_dir/.config/.zshrc" "$HOME/.zshrc"
-    for item in "$script_dir"/.config/*; do
+    doctor_link ".zshrc" "$repo_dir/.config/.zshrc" "$HOME/.zshrc"
+    for item in "$repo_dir"/.config/*; do
         doctor_link "$(basename "$item")" "$item" "$xdg/$(basename "$item")"
     done
 
-    doctor_file "claude/CLAUDE.md" "$script_dir/claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
-    doctor_file "statusline-command.sh" "$script_dir/claude/statusline-command.sh" "$HOME/.claude/statusline-command.sh"
-    doctor_file "agents/AGENTS.md" "$script_dir/agents/AGENTS.md" "$HOME/.claude/AGENTS.md"
-    for agent in "$script_dir"/claude/agents/*.md; do
+    doctor_file "claude/CLAUDE.md" "$repo_dir/claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
+    doctor_file "statusline-command.sh" "$repo_dir/claude/statusline-command.sh" "$HOME/.claude/statusline-command.sh"
+    doctor_file "agents/AGENTS.md" "$repo_dir/agents/AGENTS.md" "$HOME/.claude/AGENTS.md"
+    for agent in "$repo_dir"/claude/agents/*.md; do
         doctor_file "agent $(basename "$agent" .md)" "$agent" "$HOME/.claude/agents/$(basename "$agent")"
     done
-    doctor_file "herdr config" "$script_dir/herdr/config.toml" "$xdg/herdr/config.toml"
+    doctor_file "herdr config" "$repo_dir/herdr/config.toml" "$xdg/herdr/config.toml"
 
     # herdr and rtk add hooks to the deployed settings.json, so compare everything except hooks
-    local live="$HOME/.claude/settings.json" repo="$script_dir/claude/settings.json"
+    local live="$HOME/.claude/settings.json" repo="$repo_dir/claude/settings.json"
     if [[ ! -f "$live" ]]; then
-        warn "settings.json is not deployed (fix: ./update-configs)"
+        warn "settings.json is not deployed (fix: balw configs)"
     elif ! command -v jq >/dev/null 2>&1; then
         warn "jq not found; skipped settings.json comparison"
     elif [[ "$(jq -S 'del(.hooks)' "$live")" == "$(jq -S 'del(.hooks)' "$repo")" ]]; then
         ok "settings.json matches (ignoring hooks)"
     else
-        warn "settings.json differs from the repo; a setting changed in-app? Copy it into claude/settings.json before ./update-configs, or it is overwritten"
+        warn "settings.json differs from the repo; a setting changed in-app? Copy it into claude/settings.json before balw configs, or it is overwritten"
         echo "      (< deployed, > repo)"
         diff <(jq -S 'del(.hooks)' "$live") <(jq -S 'del(.hooks)' "$repo") | sed 's/^/      /' | head -20
     fi
 
     if command -v rtk >/dev/null 2>&1; then
-        if [[ -f "$HOME/.claude/RTK.md" ]] && grep -q rtk "$live" 2>/dev/null; then ok "rtk hook is set up"; else warn "rtk is installed but not set up (fix: ./update-configs)"; fi
+        if [[ -f "$HOME/.claude/RTK.md" ]] && grep -q rtk "$live" 2>/dev/null; then ok "rtk hook is set up"; else warn "rtk is installed but not set up (fix: balw configs)"; fi
     fi
     if command -v herdr >/dev/null 2>&1; then
-        if grep -q herdr "$live" 2>/dev/null; then ok "herdr Claude hook is set up"; else warn "herdr is installed but its Claude hook is missing (fix: ./update-configs)"; fi
+        if grep -q herdr "$live" 2>/dev/null; then ok "herdr Claude hook is set up"; else warn "herdr is installed but its Claude hook is missing (fix: balw configs)"; fi
     fi
 }
 
@@ -337,6 +356,91 @@ cmd_doctor() {
         exit 1
     fi
     echo "OK, $doctor_warns warnings"
+}
+
+cmd_install() {
+    local filter="${1:-}" script
+    if ! command -v brew >/dev/null 2>&1; then
+        echo "Homebrew not found. Installing Homebrew..."
+        execute /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+        # A fresh install is not on PATH yet, so the install scripts below can't find brew
+        load_brew
+    else
+        echo "Homebrew is already installed."
+    fi
+
+    # Packages in packages/bundle (managed with `balw package`). Skipped when filtering scripts.
+    if [[ -z "$filter" ]]; then
+        execute brew bundle install --file "$bundle"
+    fi
+
+    for script in "$repo_dir"/installs/*; do
+        [[ -f "$script" && -x "$script" ]] || continue
+        if [[ -n "$filter" && "$script" != *"$filter"* ]]; then
+            log "filtered: $filter -- $script"
+            continue
+        fi
+        log "running script: $script"
+        execute "$script" || echo "balw: $script failed" >&2
+    done
+}
+
+# Replace a deployed copy with a link into the repo; leaves existing repo links alone
+remove_copy() { # deployed-path repo-path
+    if [[ -e "$1" || -L "$1" ]] && ! { [[ -L "$1" ]] && [[ "$1" -ef "$2" ]]; }; then
+        execute rm -rf "$1"
+    fi
+}
+
+copy_file() { # from to
+    execute rm -f "$2"
+    execute cp "$1" "$2"
+}
+
+cmd_configs() {
+    local xdg="${XDG_CONFIG_HOME:-$HOME/.config}" item agent
+
+    # ~/.config does not exist on a fresh machine
+    execute mkdir -p "$xdg"
+
+    # .zshrc goes to $HOME, not $XDG_CONFIG_HOME, so it gets a plain link instead of stow
+    remove_copy "$HOME/.zshrc" "$repo_dir/.config/.zshrc"
+    execute ln -sfn "$repo_dir/.config/.zshrc" "$HOME/.zshrc"
+
+    # Everything else in .config/ is linked into $XDG_CONFIG_HOME with stow (directories as whole-dir links)
+    command -v stow >/dev/null 2>&1 || die "stow not found; run balw install first"
+    for item in "$repo_dir"/.config/*; do
+        remove_copy "$xdg/$(basename "$item")" "$item"
+    done
+    execute stow --restow -d "$repo_dir" -t "$xdg" --ignore='\.zshrc' .config
+
+    # Claude Code reads ~/.claude, not $XDG_CONFIG_HOME
+    execute mkdir -p "$HOME/.claude/agents"
+    copy_file "$repo_dir/claude/settings.json" "$HOME/.claude/settings.json"
+    copy_file "$repo_dir/claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
+    copy_file "$repo_dir/claude/statusline-command.sh" "$HOME/.claude/statusline-command.sh"
+    copy_file "$repo_dir/agents/AGENTS.md" "$HOME/.claude/AGENTS.md"
+    for agent in "$repo_dir"/claude/agents/*.md; do
+        [[ -f "$agent" ]] || continue
+        copy_file "$agent" "$HOME/.claude/agents/$(basename "$agent")"
+    done
+
+    # Symlinks skills/<name> into ~/.claude/skills; leaves anything else in there alone
+    cmd_skills_link
+
+    # herdr's config dir also holds sockets, logs and sessions, so copy only the config file
+    execute mkdir -p "$xdg/herdr"
+    copy_file "$repo_dir/herdr/config.toml" "$xdg/herdr/config.toml"
+
+    # Merges herdr's SessionStart hook into ~/.claude/settings.json, so it must run after the copy above
+    if command -v herdr >/dev/null 2>&1; then
+        execute herdr integration install claude
+    fi
+
+    # Adds rtk's Bash PreToolUse hook to ~/.claude/settings.json and writes ~/.claude/RTK.md
+    if command -v rtk >/dev/null 2>&1; then
+        execute rtk init -g --auto-patch </dev/null
+    fi
 }
 
 cmd_package() {
@@ -576,6 +680,8 @@ set -- ${args[@]+"${args[@]}"}
 cmd="${1:-}"
 shift || true
 case "$cmd" in
+    install) cmd_install "$@" ;;
+    configs | config) cmd_configs ;;
     package | pkg) cmd_package "$@" ;;
     skills | skill) cmd_skills "$@" ;;
     doctor) cmd_doctor ;;

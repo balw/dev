@@ -6,6 +6,9 @@ fi
 # user-installed binaries (e.g. plannotator)
 export PATH="$HOME/.local/bin:$PATH"
 
+# balw from any directory
+export PATH="$HOME/dev/bin:$PATH"
+
 eval "$(starship init zsh)"
 eval "$(fnm env --use-on-cd)"
 

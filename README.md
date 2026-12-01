@@ -1,27 +1,29 @@
 # dev
 
-My macOS dev environment: install scripts and dotfiles.
+My macOS dev environment: dotfiles plus `balw`, a CLI that installs and manages them.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `./install-pkgs` | Install Homebrew if needed, `brew bundle` from `packages/bundle`, then run every script in `installs/` |
-| `./install-pkgs <filter>` | Only run `installs/` scripts matching `<filter>` (skips the Brewfile) |
-| `./update-configs` | Symlink `.zshrc` and `.config/*`, copy Claude Code and herdr configs, link skills, set up herdr and rtk hooks |
-| `./balw package add <name> [brew\|cask]` | Install and add to `packages/bundle` (default: `brew`) |
-| `./balw package remove <name>` | Remove from `packages/bundle`; asks before uninstalling |
-| `./balw package list` | Every listed package with install status |
-| `./balw package update` | `brew update`, then install and upgrade everything listed |
-| `./balw package check` | Listed packages that aren't installed |
-| `./balw skills link` | Symlink each `skills/<name>` into `~/.claude/skills/<name>` |
-| `./balw skills add <source> <skill>...` | Fetch third-party skills into `skills/` and lock them |
-| `./balw skills update [name...]` | Refresh locked skills |
-| `./balw skills remove <name>` | Delete a skill from `skills/` and the lockfile |
-| `./balw skills list` | Locked skills with their source, plus local ones |
-| `./balw doctor` | Read-only check of packages, skills and deployed configs |
+| `balw install` | Install Homebrew if needed, `brew bundle` from `packages/bundle`, then run every script in `installs/` |
+| `balw install <filter>` | Only run `installs/` scripts matching `<filter>` (skips the Brewfile) |
+| `balw configs` | Symlink `.zshrc` and `.config/*`, copy Claude Code and herdr configs, link skills, set up herdr and rtk hooks |
+| `balw package add <name> [brew\|cask]` | Install and add to `packages/bundle` (default: `brew`) |
+| `balw package remove <name>` | Remove from `packages/bundle`; asks before uninstalling |
+| `balw package list` | Every listed package with install status |
+| `balw package update` | `brew update`, then install and upgrade everything listed |
+| `balw package check` | Listed packages that aren't installed |
+| `balw skills link` | Symlink each `skills/<name>` into `~/.claude/skills/<name>` |
+| `balw skills add <source> <skill>...` | Fetch third-party skills into `skills/` and lock them |
+| `balw skills update [name...]` | Refresh locked skills |
+| `balw skills remove <name>` | Delete a skill from `skills/` and the lockfile |
+| `balw skills list` | Locked skills with their source, plus local ones |
+| `balw doctor` | Read-only check of packages, skills and deployed configs |
 
-`install-pkgs`, `update-configs` and every `balw` command take `--dry` to show what they would do without doing it.
+Every command takes `--dry` to show what it would do without doing it.
+
+`balw` lives in `bin/`, which `.zshrc` puts on `PATH`, so it runs from any directory. It follows symlinks to find the repo, so you can also link it somewhere else on your `PATH`.
 
 ## Setup on a new Mac
 
@@ -29,24 +31,23 @@ Clone into `~/dev` (the zsh config expects zinit at `~/dev/zinit`):
 
 ```sh
 git clone git@github.com:balw/dev.git ~/dev
-cd ~/dev
-./install-pkgs
-./update-configs
+~/dev/bin/balw install
+~/dev/bin/balw configs
 ```
 
-Run `install-pkgs` first so everything (including Stow, herdr and Node) is installed before configs are deployed. Then open a new terminal.
+`balw` isn't on `PATH` until the new `.zshrc` is loaded, hence the full path. Run `install` first so everything (including Stow, herdr and Node) is installed before configs are deployed. Then open a new terminal.
 
 ## Packages
 
 Brew formulas and casks live in `packages/bundle`, a Brewfile that `balw package` keeps sorted:
 
 ```sh
-./balw package add ripgrep          # brew install + add to packages/bundle
-./balw package add docker cask      # a cask
-./balw package remove docker        # remove from the list; asks before uninstalling
-./balw package list                 # every package with install status
-./balw package update               # brew update, install and upgrade everything listed
-./balw package check                # what's listed but not installed
+balw package add ripgrep          # brew install + add to packages/bundle
+balw package add docker cask      # a cask
+balw package remove docker        # remove from the list; asks before uninstalling
+balw package list                 # every package with install status
+balw package update               # brew update, install and upgrade everything listed
+balw package check                # what's listed but not installed
 ```
 
 `--dry` works on all of them. `installs/` is for anything that isn't a plain brew package (curl installers etc.).
@@ -62,24 +63,24 @@ Brew formulas and casks live in `packages/bundle`, a Brewfile that `balw package
 | AeroSpace | `packages/bundle` | `.config/aerospace/` |
 | Claude Code | `packages/bundle` | `claude/` → `~/.claude/` (see below) |
 | herdr | `packages/bundle` | `herdr/config.toml` → `~/.config/herdr/config.toml` |
-| rtk | `packages/bundle` | — (set up by `update-configs`) |
+| rtk | `packages/bundle` | — (set up by `balw configs`) |
 | Plannotator | `installs/plannotator` | — |
 | Node (LTS, via fnm; needed by `balw skills`) | `installs/node` | — |
 | fnm, Stow, Composer, Obsidian, Raycast, Nerd Font | `packages/bundle` | — |
 
 ## Checking the setup
 
-`./balw doctor` is read-only. It checks that everything in `packages/bundle` is installed, that skills are linked and the lockfile matches `skills/`, that `.zshrc` and `.config/*` are symlinks into the repo, and that copied configs match it (`settings.json` is compared ignoring hooks, since herdr and rtk add those). It exits 1 on a failure and prints warnings for drift. Run it before `update-configs` to see what would be overwritten.
+`balw doctor` is read-only. It checks that everything in `packages/bundle` is installed, that skills are linked and the lockfile matches `skills/`, that `.zshrc` and `.config/*` are symlinks into the repo, and that copied configs match it (`settings.json` is compared ignoring hooks, since herdr and rtk add those). It exits 1 on a failure and prints warnings for drift. Run it before `balw configs` to see what would be overwritten.
 
 ## Making changes
 
-`~/.zshrc` and everything from `.config/` are symlinks into this repo, so editing either side is the same edit. The Claude Code and herdr configs are copies: edit them here and run `./update-configs`.
+`~/.zshrc` and everything from `.config/` are symlinks into this repo, so editing either side is the same edit. The Claude Code and herdr configs are copies: edit them here and run `balw configs`.
 
-- **New brew package:** `./balw package add <name> [cask]`.
+- **New brew package:** `balw package add <name> [cask]`.
 - **New non-brew tool:** add an executable script to `installs/` (`chmod +x`).
-- **New config folder:** add it under `.config/` and `update-configs` stows it automatically.
+- **New config folder:** add it under `.config/` and `balw configs` stows it automatically.
 
-`update-configs` replaces any real file or folder in `~/.config` that has a match in `.config/` with a symlink, so anything in that copy that isn't in the repo is lost. Run `./balw doctor` first to spot copies.
+`balw configs` replaces any real file or folder in `~/.config` that has a match in `.config/` with a symlink, so anything in that copy that isn't in the repo is lost. Run `balw doctor` first to spot copies.
 
 ## Agent instructions and subagents
 
@@ -93,33 +94,33 @@ Subagents live in `claude/agents/`. `verify` runs tests, builds and lint checks 
 
 [rtk](https://github.com/rtk-ai/rtk) cuts the tokens Claude spends on Bash commands by rewriting them (e.g. `git status` → `rtk git status`) to return shorter output.
 
-`update-configs` runs `rtk init -g --auto-patch`, which adds a hook to `~/.claude/settings.json` and writes `~/.claude/RTK.md` (referenced from `~/.claude/CLAUDE.md`). Restart Claude Code afterwards. `rtk gain` shows how many tokens it has saved.
+`balw configs` runs `rtk init -g --auto-patch`, which adds a hook to `~/.claude/settings.json` and writes `~/.claude/RTK.md` (referenced from `~/.claude/CLAUDE.md`). Restart Claude Code afterwards. `rtk gain` shows how many tokens it has saved.
 
 It only affects Bash commands, not Claude's built-in Read, Grep and Glob tools.
 
 ## Claude Code skills
 
-My own skills live in `skills/<name>/SKILL.md`, one folder each. `./balw skills link` (run by `update-configs`) symlinks each one into `~/.claude/skills/<name>`, so edits are live without rerunning anything.
+My own skills live in `skills/<name>/SKILL.md`, one folder each. `balw skills link` (run by `balw configs`) symlinks each one into `~/.claude/skills/<name>`, so edits are live without rerunning anything.
 
 It only manages links that point into this repo. If `~/.claude/skills/<name>` is already a real directory or links somewhere else, it's reported and left alone. Links whose skill folder was deleted from the repo are removed.
 
 Third-party skills are fetched with the [skills CLI](https://github.com/vercel-labs/skills) (`npx skills`) and tracked in `skills/.skill-lock.json`:
 
 ```sh
-./balw skills add mattpocock/skills handoff   # fetch into skills/, lock, and link
-./balw skills update [name...]                # refresh locked skills, then review and commit the diff
-./balw skills remove handoff                  # delete from skills/ and the lockfile
-./balw skills list                            # locked skills with their source, plus local ones
+balw skills add mattpocock/skills handoff   # fetch into skills/, lock, and link
+balw skills update [name...]                # refresh locked skills, then review and commit the diff
+balw skills remove handoff                  # delete from skills/ and the lockfile
+balw skills list                            # locked skills with their source, plus local ones
 ```
 
-The CLI runs in a scratch `$HOME` and only the results are copied into `skills/`. Left alone it would replace the symlinks in `~/.claude/skills` with its own. This needs `npx` and `jq`; `installs/node` sets up Node via fnm during `install-pkgs`.
+The CLI runs in a scratch `$HOME` and only the results are copied into `skills/`. Left alone it would replace the symlinks in `~/.claude/skills` with its own. This needs `npx` and `jq`; `installs/node` sets up Node via fnm during `balw install`.
 
-Plannotator isn't a plain skill (its installer also puts a binary in `~/.local/bin`), so it's an install script, `installs/plannotator`. Rerun `./install-pkgs plannotator` to update it.
+Plannotator isn't a plain skill (its installer also puts a binary in `~/.local/bin`), so it's an install script, `installs/plannotator`. Rerun `balw install plannotator` to update it.
 
 ## Claude Code and herdr
 
-`update-configs` copies `claude/settings.json`, `claude/statusline-command.sh` (the status line script it points to), `claude/CLAUDE.md`, `agents/AGENTS.md` and `claude/agents/*.md` into `~/.claude/`, then runs `herdr integration install claude`, which lets herdr track Claude sessions running in its panes.
+`balw configs` copies `claude/settings.json`, `claude/statusline-command.sh` (the status line script it points to), `claude/CLAUDE.md`, `agents/AGENTS.md` and `claude/agents/*.md` into `~/.claude/`, then runs `herdr integration install claude`, which lets herdr track Claude sessions running in its panes.
 
-The hook isn't stored in `claude/settings.json` because it contains a path specific to the machine. It's added back every time `update-configs` runs, along with rtk's hook, so your live `settings.json` will have more entries than the repo copy.
+The hook isn't stored in `claude/settings.json` because it contains a path specific to the machine. It's added back every time `balw configs` runs, along with rtk's hook, so your live `settings.json` will have more entries than the repo copy.
 
-If you change a setting inside Claude Code (e.g. with `/config`), copy it into `claude/settings.json` too, or the next `update-configs` will undo it.
+If you change a setting inside Claude Code (e.g. with `/config`), copy it into `claude/settings.json` too, or the next `balw configs` will undo it.
