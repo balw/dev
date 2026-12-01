@@ -4,9 +4,11 @@ Personal macOS dev-environment dotfiles. The repo lives at `~/dev` (`.zshrc` har
 
 ## Layout
 
-- `install-pkgs` — installs Homebrew if missing, then runs every executable file in `installs/` and `skills/vendor/`.
-  - `./install-pkgs [--dry] [filter]` — `filter` is a grep pattern matched against script paths (e.g. `./install-pkgs tmux`).
-- `installs/<tool>` — one small executable bash script per tool, usually a single `brew install` line.
+- `balw` — my CLI for the repo. Currently `balw [--dry] package add|remove|list|update|check`, which edits `packages/bundle` and runs brew. Subcommands are functions in the one script; keep side effects behind `execute`.
+- `packages/bundle` — Brewfile (taps, formulas, casks) managed by `balw package`. It's rewritten sorted on every change, so don't add comments beyond the header.
+- `install-pkgs` — installs Homebrew if missing, runs `brew bundle` on `packages/bundle`, then runs every executable file in `installs/` and `skills/vendor/`.
+  - `./install-pkgs [--dry] [filter]` — `filter` is a grep pattern matched against script paths (e.g. `./install-pkgs plannotator`). Setting a filter skips the Brewfile.
+- `installs/<tool>` — executable bash scripts for tools that aren't plain brew packages (curl installers etc.). Currently empty.
 - `update-configs` — copies configs from this repo onto the machine (`./update-configs [--dry]`):
   - `.config/.zshrc` → `~/.zshrc`
   - `.config/starship.toml` → `$XDG_CONFIG_HOME/starship.toml`
@@ -33,7 +35,7 @@ Personal macOS dev-environment dotfiles. The repo lives at `~/dev` (`.zshrc` har
 - The repo is the source of truth. Edit files here and run `update-configs`; never edit `~/.config` directly.
 - Claude Code rewrites `~/.claude/settings.json` itself when settings change in-app (e.g. `/config`). Copy those changes back into `claude/settings.json` before running `update-configs`, or they get overwritten.
 - New third-party skill: add an executable `skills/vendor/<name>` script. New custom skill: add `skills/custom/<name>/SKILL.md`. Keep names unique across both.
-- New tool: add `installs/<name>` with `#!/usr/bin/env bash` and `chmod +x` it, or `install-pkgs` will skip it.
+- New brew package: `./balw package add <name> [cask]`. New non-brew tool: add `installs/<name>` with `#!/usr/bin/env bash` and `chmod +x` it, or `install-pkgs` will skip it.
 - New config directory: put it in `.config/<name>/` and `update-configs` picks it up automatically. A single top-level file needs its own `copy_file` line.
 - Scripts must work on a fresh machine (no `~/.config`, Homebrew not on `PATH` yet). Create directories before copying into them and quote every path.
 - Don't commit herdr's Claude hook to `claude/settings.json` — it contains an absolute path to `~/.claude/hooks/herdr-agent-state.sh` (a herdr-managed script). `update-configs` re-adds it via `herdr integration install claude`, which is idempotent.
@@ -44,6 +46,7 @@ Personal macOS dev-environment dotfiles. The repo lives at `~/dev` (`.zshrc` har
 
 ## Checking changes
 
-- `bash -n install-pkgs update-configs` for syntax.
+- `bash -n balw install-pkgs update-configs` for syntax.
+- `./balw --dry package add <name>` previews a package change.
 - `./install-pkgs --dry` / `./update-configs --dry` to preview.
 - To test `update-configs` without touching your real home: `HOME=$(mktemp -d) XDG_CONFIG_HOME= ./update-configs`

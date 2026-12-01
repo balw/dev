@@ -49,6 +49,11 @@ fi
 
 log "run: filter=$filter"
 
+# Packages listed in packages/bundle (managed with `balw package`). Skipped when filtering scripts.
+if [[ -z "$filter" ]]; then
+    execute brew bundle install --file "$script_dir/packages/bundle"
+fi
+
 for script in $scripts; do
     if echo "$script" | grep -qv "$filter"; then
         log "filtered: $filter -- $script"

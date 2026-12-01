@@ -1,0 +1,200 @@
+#!/usr/bin/env bash
+# balw: manage this dev environment. Currently: package management (macOS, Homebrew).
+
+set -u
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+bundle="$script_dir/packages/bundle"
+dry="0"
+
+if ! command -v brew >/dev/null 2>&1; then
+    for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+        [[ -x "$b" ]] && eval "$("$b" shellenv)" && break
+    done
+fi
+
+log() {
+    if [[ $dry == "1" ]]; then
+        echo "[DRY_RUN]: $*"
+    else
+        echo "$*"
+    fi
+}
+
+execute() {
+    log "execute: $*"
+    [[ $dry == "1" ]] && return 0
+    "$@"
+}
+
+die() {
+    echo "balw: $*" >&2
+    exit 1
+}
+
+usage() {
+    cat <<'USAGE'
+Usage: balw [--dry] <command>
+
+  balw package add <name> [brew|cask]   install and add to packages/bundle (default: brew)
+  balw package remove <name>            remove from packages/bundle; asks before uninstalling
+  balw package list                     list packages with install status
+  balw package update                   brew update, then install and upgrade everything listed
+  balw package check                    show listed packages that are not installed
+
+--dry prints what would happen without installing or editing anything.
+USAGE
+}
+
+need_brew() {
+    command -v brew >/dev/null 2>&1 || die "Homebrew not found; run ./install-pkgs first"
+}
+
+# Entries as "type name" lines, e.g. `cask ghostty`.
+entries() {
+    [[ -f "$bundle" ]] || return 0
+    sed -n -E 's/^(tap|brew|cask) "([^"]+)".*/\1 \2/p' "$bundle"
+}
+
+in_bundle() { # type name
+    entries | grep -qxF "$1 $2"
+}
+
+# Rewrite the bundle from "type name" lines on stdin: header, then taps, brews, casks, each sorted.
+write_bundle() {
+    local tmp type
+    tmp="$(mktemp)" || return 1
+    cat >"$tmp.in"
+    {
+        echo '# Managed by `balw package`. Entries stay sorted: taps, formulas, casks.'
+        for type in tap brew cask; do
+            grep "^$type " "$tmp.in" | sort -u -k2 | sed -E "s/^$type (.*)/$type \"\1\"/"
+        done
+    } >"$tmp"
+    rm -f "$tmp.in"
+    if [[ $dry == "1" ]]; then
+        log "would write packages/bundle:"
+        sed 's/^/    /' "$tmp"
+        rm -f "$tmp"
+    else
+        mkdir -p "$(dirname "$bundle")"
+        mv "$tmp" "$bundle"
+    fi
+}
+
+installed() { # type name -> 0 if installed
+    local type="$1" name="$2"
+    case "$type" in
+        tap) brew tap | grep -qxF "$name" ;;
+        brew) brew list --formula "${name##*/}" >/dev/null 2>&1 ;;
+        cask) brew list --cask "${name##*/}" >/dev/null 2>&1 ;;
+    esac
+}
+
+cmd_add() {
+    need_brew
+    local name="${1:-}" type="${2:-brew}"
+    [[ -n "$name" ]] || die "usage: balw package add <name> [brew|cask]"
+    [[ "$type" == "brew" || "$type" == "cask" ]] || die "type must be brew or cask, got: $type"
+
+    if in_bundle "$type" "$name"; then
+        echo "$name is already in packages/bundle"
+    fi
+
+    local flag=()
+    [[ "$type" == "cask" ]] && flag=(--cask)
+    execute brew install ${flag[@]+"${flag[@]}"} "$name" || die "brew install $name failed; packages/bundle unchanged"
+
+    # user/repo/formula: record the tap too
+    local lines
+    lines="$( (entries; echo "$type $name"; if [[ "$name" == */*/* ]]; then echo "tap ${name%/*}"; fi) )"
+    printf '%s\n' "$lines" | write_bundle
+    echo "Added $type $name"
+}
+
+cmd_remove() {
+    need_brew
+    local name="${1:-}"
+    [[ -n "$name" ]] || die "usage: balw package remove <name>"
+
+    local matches
+    matches="$(entries | awk -v n="$name" '$1 != "tap" && $2 == n')"
+    [[ -n "$matches" ]] || die "$name is not in packages/bundle"
+
+    local type
+    while read -r type _; do
+        entries | grep -vxF "$type $name" | write_bundle
+        echo "Removed $type $name from packages/bundle"
+        if installed "$type" "$name"; then
+            local reply=""
+            if [[ $dry == "1" ]]; then
+                log "would ask: uninstall $name?"
+            else
+                read -r -p "Uninstall $name too? [y/N] " reply
+            fi
+            if [[ "$reply" =~ ^[Yy]$ ]]; then
+                local flag=()
+                [[ "$type" == "cask" ]] && flag=(--cask)
+                execute brew uninstall ${flag[@]+"${flag[@]}"} "$name"
+            fi
+        fi
+    done <<<"$matches"
+}
+
+cmd_list() {
+    need_brew
+    local type name mark
+    while read -r type name; do
+        [[ -n "$type" ]] || continue
+        if installed "$type" "$name"; then mark="✓"; else mark="✗"; fi
+        printf '%s %-5s %s\n' "$mark" "$type" "$name"
+    done < <(entries)
+}
+
+cmd_update() {
+    need_brew
+    [[ -f "$bundle" ]] || die "no packages/bundle"
+    execute brew update
+    execute brew bundle install --file "$bundle"
+    local formulas casks
+    formulas="$(entries | awk '$1 == "brew" {print $2}')"
+    casks="$(entries | awk '$1 == "cask" {print $2}')"
+    # shellcheck disable=SC2086
+    [[ -n "$formulas" ]] && execute brew upgrade --formula $formulas
+    # shellcheck disable=SC2086
+    [[ -n "$casks" ]] && execute brew upgrade --cask $casks
+    return 0
+}
+
+cmd_check() {
+    need_brew
+    [[ -f "$bundle" ]] || die "no packages/bundle"
+    brew bundle check --file "$bundle" --no-upgrade --verbose
+}
+
+cmd_package() {
+    local sub="${1:-}"
+    shift || true
+    case "$sub" in
+        add) cmd_add "$@" ;;
+        remove | rm) cmd_remove "$@" ;;
+        list | ls) cmd_list "$@" ;;
+        update) cmd_update "$@" ;;
+        check) cmd_check "$@" ;;
+        *) usage; exit 1 ;;
+    esac
+}
+
+args=()
+for a in "$@"; do
+    if [[ "$a" == "--dry" ]]; then dry="1"; else args+=("$a"); fi
+done
+set -- ${args[@]+"${args[@]}"}
+
+cmd="${1:-}"
+shift || true
+case "$cmd" in
+    package | pkg) cmd_package "$@" ;;
+    help | -h | --help | "") usage ;;
+    *) usage; exit 1 ;;
+esac

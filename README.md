@@ -17,33 +17,50 @@ Run `install-pkgs` first so everything (including herdr) is installed before con
 
 ## Scripts
 
-- `./install-pkgs` installs Homebrew if needed, then runs every script in `installs/` and `skills/vendor/`.
-  - `./install-pkgs tmux` only runs scripts matching `tmux`.
+- `./install-pkgs` installs Homebrew if needed, runs `brew bundle` on `packages/bundle`, then runs every script in `installs/` and `skills/vendor/`.
+  - `./install-pkgs plannotator` only runs scripts matching `plannotator` (and skips the Brewfile).
+- `./balw package ...` manages the Brewfile (see below).
 - `./update-configs` copies the configs in this repo onto the machine.
 
 Both take `--dry` to show what they would do without doing it.
+
+## Packages
+
+Brew formulas and casks live in `packages/bundle`, a Brewfile that `balw package` keeps sorted:
+
+```sh
+./balw package add ripgrep          # brew install + add to packages/bundle
+./balw package add docker cask      # a cask
+./balw package remove docker        # remove from the list; asks before uninstalling
+./balw package list                 # every package with install status
+./balw package update               # brew update, install and upgrade everything listed
+./balw package check                # what's listed but not installed
+```
+
+`--dry` works on all of them. `installs/` is for anything that isn't a plain brew package (curl installers etc.).
 
 ## What's included
 
 | Tool | Install | Config |
 | --- | --- | --- |
 | zsh + zinit | — | `.config/.zshrc` → `~/.zshrc` |
-| Starship | `installs/starship` | `.config/starship.toml` |
-| tmux | `installs/tmux` | `.config/tmux/` |
-| Ghostty | `installs/ghostty` | `.config/ghostty/` |
-| AeroSpace | `installs/aerospace` | `.config/aerospace/` |
-| Claude Code | `installs/claude-code` | `claude/` → `~/.claude/` (see below) |
+| Starship | `packages/bundle` | `.config/starship.toml` |
+| tmux | `packages/bundle` | `.config/tmux/` |
+| Ghostty | `packages/bundle` | `.config/ghostty/` |
+| AeroSpace | `packages/bundle` | `.config/aerospace/` |
+| Claude Code | `packages/bundle` | `claude/` → `~/.claude/` (see below) |
 | opencode | `installs/opencode` | `opencode/` → `~/.config/opencode/` |
-| herdr | `installs/herdr` | `herdr/config.toml` → `~/.config/herdr/config.toml` |
-| rtk | `installs/rtk` | — (set up by `update-configs`) |
+| herdr | `packages/bundle` | `herdr/config.toml` → `~/.config/herdr/config.toml` |
+| rtk | `packages/bundle` | — (set up by `update-configs`) |
 | Plannotator | `skills/vendor/plannotator` | — |
-| fnm, Composer, Obsidian, Raycast, Nerd Font | `installs/*` | — |
+| fnm, Composer, Obsidian, Raycast, Nerd Font | `packages/bundle` | — |
 
 ## Making changes
 
 Edit files in this repo, then run `./update-configs`. Don't edit the copies in `~/.config` directly — they get overwritten.
 
-- **New tool:** add an executable script to `installs/` (`chmod +x`).
+- **New brew package:** `./balw package add <name> [cask]`.
+- **New non-brew tool:** add an executable script to `installs/` (`chmod +x`).
 - **New config folder:** add it under `.config/` and it gets copied automatically.
 
 `update-configs` replaces each folder in `~/.config` that has a matching folder in `.config/`, so anything not in the repo is lost.
