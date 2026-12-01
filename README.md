@@ -55,6 +55,10 @@ Brew formulas and casks live in `packages/bundle`, a Brewfile that `balw package
 | Plannotator | `installs/plannotator` | — |
 | fnm, Composer, Obsidian, Raycast, Nerd Font | `packages/bundle` | — |
 
+## Checking the setup
+
+`./balw doctor` is read-only. It checks that everything in `packages/bundle` is installed, that skills are linked and the lockfile matches `skills/`, and that deployed configs match the repo (`settings.json` is compared ignoring hooks, since herdr and rtk add those). It exits 1 on a failure and prints warnings for drift. Run it before `update-configs` to see what would be overwritten.
+
 ## Making changes
 
 Edit files in this repo, then run `./update-configs`. Don't edit the copies in `~/.config` directly — they get overwritten.

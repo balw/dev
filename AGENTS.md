@@ -4,7 +4,7 @@ Personal macOS dev-environment dotfiles. The repo lives at `~/dev` (`.zshrc` har
 
 ## Layout
 
-- `balw` — my CLI for the repo: `balw [--dry] package add|remove|list|update|check` (edits `packages/bundle`, runs brew) and `balw skills link|add|update|remove|list`. Subcommands are functions in the one script; keep side effects behind `execute`.
+- `balw` — my CLI for the repo: `balw [--dry] package add|remove|list|update|check` (edits `packages/bundle`, runs brew) `balw skills link|add|update|remove|list`, and `balw doctor` (read-only: packages, skills, config drift; exit 1 on failure). Subcommands are functions in the one script; keep side effects behind `execute`.
 - `packages/bundle` — Brewfile (taps, formulas, casks) managed by `balw package`. It's rewritten sorted on every change, so don't add comments beyond the header.
 - `install-pkgs` — installs Homebrew if missing, runs `brew bundle` on `packages/bundle`, then runs every executable file in `installs/`.
   - `./install-pkgs [--dry] [filter]` — `filter` is a grep pattern matched against script paths (e.g. `./install-pkgs plannotator`). Setting a filter skips the Brewfile.

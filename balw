@@ -51,6 +51,8 @@ Usage: balw [--dry] <command>
   balw skills remove <name>             delete a skill from skills/ and the lockfile
   balw skills list                      locked skills with their source (and unlocked local ones)
 
+  balw doctor                           check packages, tools, skills and deployed configs (read-only)
+
 --dry prints what would happen without installing or editing anything.
 USAGE
 }
@@ -179,6 +181,156 @@ cmd_check() {
     need_brew
     [[ -f "$bundle" ]] || die "no packages/bundle"
     brew bundle check --file "$bundle" --no-upgrade --verbose
+}
+
+doctor_fails=0
+doctor_warns=0
+ok() { echo "  ✓ $*"; }
+warn() { echo "  ! $*"; doctor_warns=$((doctor_warns + 1)); }
+bad() { echo "  ✗ $*"; doctor_fails=$((doctor_fails + 1)); }
+
+doctor_packages() {
+    echo "Packages"
+    if ! command -v brew >/dev/null 2>&1; then
+        bad "Homebrew is not installed (run ./install-pkgs)"
+        return
+    fi
+    ok "Homebrew is installed"
+    if [[ ! -f "$bundle" ]]; then
+        bad "packages/bundle is missing"
+        return
+    fi
+    local missing
+    missing="$(brew bundle check --file "$bundle" --no-upgrade --verbose 2>/dev/null | sed -n 's/^→ //p')"
+    if [[ -z "$missing" ]]; then
+        ok "Everything in packages/bundle is installed"
+    else
+        while IFS= read -r line; do bad "$line"; done <<<"$missing"
+        echo "    fix: ./install-pkgs"
+    fi
+    local cmd
+    for cmd in npx jq; do
+        if command -v "$cmd" >/dev/null 2>&1; then ok "$cmd is available"; else warn "$cmd not found (needed by balw skills; fnm install --lts for node)"; fi
+    done
+    if command -v plannotator >/dev/null 2>&1; then ok "plannotator is installed"; else warn "plannotator not found (./install-pkgs plannotator)"; fi
+}
+
+doctor_skills() {
+    echo "Skills"
+    local src name dest current n=0
+    for src in "$skills_dir"/*/; do
+        [[ -d "$src" ]] || continue
+        name="$(basename "$src")"
+        if [[ ! -f "${src}SKILL.md" ]]; then
+            warn "skills/$name has no SKILL.md"
+            continue
+        fi
+        n=$((n + 1))
+        dest="$claude_skills/$name"
+        if [[ -L "$dest" && "$(readlink "$dest")" == "${src%/}" ]]; then
+            ok "$name is linked"
+        elif [[ -L "$dest" ]]; then
+            warn "$name: $dest links to $(readlink "$dest"), not this repo (fix: remove it, ./balw skills link)"
+        elif [[ -e "$dest" ]]; then
+            warn "$name: $dest is a real directory, not a link (fix: remove it, ./balw skills link)"
+        else
+            warn "$name is not linked (fix: ./balw skills link)"
+        fi
+    done
+    [[ $n -eq 0 ]] && ok "No skills in skills/ yet"
+
+    for dest in "$claude_skills"/*; do
+        [[ -L "$dest" ]] || continue
+        current="$(readlink "$dest")"
+        if [[ "$current" == "$skills_dir"/* && ! -e "$dest" ]]; then
+            warn "broken link $dest (fix: ./balw skills link)"
+        fi
+    done
+
+    if command -v jq >/dev/null 2>&1; then
+        while IFS= read -r name; do
+            [[ -f "$skills_dir/$name/SKILL.md" ]] || bad "$name is in the lockfile but skills/$name is missing (fix: ./balw skills add, or remove the lock entry)"
+        done < <(skills_locked_names)
+    fi
+
+    local dirty
+    dirty="$(git -C "$script_dir" status --porcelain -- skills 2>/dev/null)"
+    if [[ -n "$dirty" ]]; then
+        warn "Uncommitted changes in skills/:"
+        sed 's/^/      /' <<<"$dirty"
+    else
+        ok "No uncommitted changes in skills/"
+    fi
+}
+
+# Compare a repo file with its deployed copy.
+doctor_file() { # label repo-file deployed-file
+    if [[ ! -e "$3" ]]; then
+        warn "$1 is not deployed (fix: ./update-configs)"
+    elif cmp -s "$2" "$3"; then
+        ok "$1 matches"
+    else
+        warn "$1 differs from the repo (edited in place? copy changes back, or ./update-configs)"
+    fi
+}
+
+doctor_configs() {
+    echo "Configs"
+    local xdg="${XDG_CONFIG_HOME:-$HOME/.config}" dir name agent
+    doctor_file ".zshrc" "$script_dir/.config/.zshrc" "$HOME/.zshrc"
+    doctor_file "starship.toml" "$script_dir/.config/starship.toml" "$xdg/starship.toml"
+    for dir in "$script_dir"/.config/*/; do
+        name="$(basename "$dir")"
+        if [[ ! -d "$xdg/$name" ]]; then
+            warn ".config/$name is not deployed (fix: ./update-configs)"
+        elif diff -rq "$dir" "$xdg/$name" >/dev/null 2>&1; then
+            ok "$name matches"
+        else
+            warn "$name differs from the repo (fix: ./update-configs, after copying over any edits you want to keep)"
+        fi
+    done
+
+    doctor_file "claude/CLAUDE.md" "$script_dir/claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
+    doctor_file "agents/AGENTS.md" "$script_dir/agents/AGENTS.md" "$HOME/.claude/AGENTS.md"
+    for agent in "$script_dir"/claude/agents/*.md; do
+        doctor_file "agent $(basename "$agent" .md)" "$agent" "$HOME/.claude/agents/$(basename "$agent")"
+    done
+    doctor_file "herdr config" "$script_dir/herdr/config.toml" "$xdg/herdr/config.toml"
+
+    # herdr and rtk add hooks to the deployed settings.json, so compare everything except hooks
+    local live="$HOME/.claude/settings.json" repo="$script_dir/claude/settings.json"
+    if [[ ! -f "$live" ]]; then
+        warn "settings.json is not deployed (fix: ./update-configs)"
+    elif ! command -v jq >/dev/null 2>&1; then
+        warn "jq not found; skipped settings.json comparison"
+    elif [[ "$(jq -S 'del(.hooks)' "$live")" == "$(jq -S 'del(.hooks)' "$repo")" ]]; then
+        ok "settings.json matches (ignoring hooks)"
+    else
+        warn "settings.json differs from the repo; a setting changed in-app? Copy it into claude/settings.json before ./update-configs, or it is overwritten"
+        echo "      (< deployed, > repo)"
+        diff <(jq -S 'del(.hooks)' "$live") <(jq -S 'del(.hooks)' "$repo") | sed 's/^/      /' | head -20
+    fi
+
+    if command -v rtk >/dev/null 2>&1; then
+        if [[ -f "$HOME/.claude/RTK.md" ]] && grep -q rtk "$live" 2>/dev/null; then ok "rtk hook is set up"; else warn "rtk is installed but not set up (fix: ./update-configs)"; fi
+    fi
+    if command -v herdr >/dev/null 2>&1; then
+        if grep -q herdr "$live" 2>/dev/null; then ok "herdr Claude hook is set up"; else warn "herdr is installed but its Claude hook is missing (fix: ./update-configs)"; fi
+    fi
+}
+
+cmd_doctor() {
+    doctor_packages
+    echo
+    doctor_skills
+    echo
+    doctor_configs
+    echo
+    if [[ $doctor_fails -gt 0 ]]; then
+        echo "$doctor_fails failed, $doctor_warns warnings"
+        exit 1
+    fi
+    echo "OK, $doctor_warns warnings"
 }
 
 cmd_package() {
@@ -420,6 +572,7 @@ shift || true
 case "$cmd" in
     package | pkg) cmd_package "$@" ;;
     skills | skill) cmd_skills "$@" ;;
+    doctor) cmd_doctor ;;
     help | -h | --help | "") usage ;;
     *) usage; exit 1 ;;
 esac
