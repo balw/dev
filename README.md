@@ -8,7 +8,7 @@ My macOS dev environment: dotfiles plus `balw`, a CLI that installs and manages 
 | --- | --- |
 | `balw install` | Install Homebrew if needed, `brew bundle` from `packages/bundle`, then run every script in `installs/` |
 | `balw install <filter>` | Only run `installs/` scripts matching `<filter>` (skips the Brewfile) |
-| `balw configs` | Symlink `.zshrc` and `.config/*`, copy Claude Code and herdr configs, link skills, install plugins, set up herdr and rtk hooks |
+| `balw configs` | Symlink `.zshrc` and `.config/*`, copy Claude Code, OpenCode and herdr configs, link skills, install plugins, set up herdr and rtk hooks |
 | `balw package add <name> [brew\|cask]` | Install and add to `packages/bundle` (default: `brew`) |
 | `balw package remove <name>` | Remove from `packages/bundle`; asks before uninstalling |
 | `balw package list` | Every listed package with install status |
@@ -22,7 +22,8 @@ My macOS dev environment: dotfiles plus `balw`, a CLI that installs and manages 
 | `balw plugins add <source> <plugin>` | Add a Claude Code marketplace, install the plugin, and record both in `claude/settings.json` |
 | `balw plugins remove <plugin>` | Uninstall and remove from `claude/settings.json` |
 | `balw plugins list` | Plugins in `claude/settings.json` with install status |
-| `balw plugins sync` | Add missing marketplaces and install missing plugins (run by `balw configs`) |
+| `balw plugins sync` | Add missing marketplaces and install missing plugins, and deploy the OpenCode config (run by `balw configs`) |
+| `balw plugins add --opencode <package>` | Add an OpenCode plugin to `opencode/opencode.json` and deploy it (`remove`, `list` and `sync` take `--opencode` too) |
 | `balw doctor` | Read-only check of packages, skills, plugins and deployed configs |
 
 Every command takes `--dry` to show what it would do without doing it.
@@ -141,3 +142,19 @@ Plannotator has two parts. Its binary comes from `installs/plannotator` (rerun `
 The hook isn't stored in `claude/settings.json` because it contains a path specific to the machine. It's added back every time `balw configs` runs, along with rtk's hook, so your live `settings.json` will have more entries than the repo copy.
 
 If you change a setting inside Claude Code (e.g. with `/config`), copy it into `claude/settings.json` too, or the next `balw configs` will undo it.
+
+## OpenCode
+
+OpenCode is the backup harness for non-Anthropic models, so it mirrors Claude Code only where that is cheap. `opencode/` is copied into `~/.config/opencode/` by `balw configs` (files only, since the directory also holds `service.json`):
+
+| Repo | Deployed |
+| --- | --- |
+| `opencode/opencode.json` | `opencode.json` (its `plugins` array is managed by `balw plugins ... --opencode`) |
+| `opencode/cli.json` | `cli.json` (theme) |
+| `agents/AGENTS.md` | `AGENTS.md` (the same global instructions Claude imports) |
+| `opencode/agents/` | `agents/` (`verify`) |
+| `opencode/plugins/` | `plugins/` (`rtk.ts`) |
+
+Skills need nothing extra: OpenCode reads `~/.claude/skills`, so everything `balw skills link` links is shared. Claude plugins and OpenCode plugins are separate formats, hence the separate list. OpenCode installs packages from `opencode.json` itself on its next start.
+
+`opencode/plugins/rtk.ts` is the rtk hook for OpenCode V2. `rtk init --opencode` writes a V1 plugin that does not run in V2, so this one calls `rtk rewrite` from a shell hook instead.

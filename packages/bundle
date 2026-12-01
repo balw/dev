@@ -1,5 +1,7 @@
 # Managed by `balw package`. Entries stay sorted: taps, formulas, casks.
+tap "anomalyco/tap"
 tap "nikitabobko/tap"
+brew "anomalyco/tap/opencode-v2"
 brew "composer"
 brew "fnm"
 brew "herdr"

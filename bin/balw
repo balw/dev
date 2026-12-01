@@ -18,6 +18,8 @@ skills_dir="$repo_dir/skills"
 claude_skills="$HOME/.claude/skills"
 repo_settings="$repo_dir/claude/settings.json"
 live_settings="$HOME/.claude/settings.json"
+oc_repo="$repo_dir/opencode"
+oc_live="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
 skills_lock="$repo_dir/skills/.skill-lock.json"
 dry="0"
 
@@ -57,8 +59,8 @@ Usage: balw [--dry] <command>
 
   balw install [filter]                 install Homebrew, brew bundle, then every executable in installs/
                                         (a filter only runs installs/ scripts matching it, skipping brew bundle)
-  balw configs                          symlink .zshrc and .config/*, copy Claude Code and herdr configs,
-                                        link skills, add herdr and rtk hooks
+  balw configs                          symlink .zshrc and .config/*, copy Claude Code, OpenCode and herdr
+                                        configs, link skills, add herdr and rtk hooks
 
   balw package add <name> [brew|cask]   install and add to packages/bundle (default: brew)
   balw package remove <name>            remove from packages/bundle; asks before uninstalling
@@ -67,6 +69,7 @@ Usage: balw [--dry] <command>
   balw package check                    show listed packages that are not installed
 
   balw skills link                      symlink each skills/<name> into ~/.claude/skills/<name>
+                                        (OpenCode reads ~/.claude/skills too, so skills are shared)
   balw skills add <source> <skill>...   fetch third-party skills (e.g. owner/repo) into skills/ and lock them
   balw skills update [name...]          refresh locked skills; review and commit the diff
   balw skills remove <name>             delete a skill from skills/ and the lockfile
@@ -76,7 +79,12 @@ Usage: balw [--dry] <command>
                                         known one), install the plugin, and record both in claude/settings.json
   balw plugins remove <plugin>          uninstall and remove from claude/settings.json
   balw plugins list                     plugins in claude/settings.json with install status
-  balw plugins sync                     add missing marketplaces and install missing plugins (run by configs)
+  balw plugins sync                     add missing marketplaces and install missing plugins, and deploy
+                                        the OpenCode config (run by configs)
+
+  balw plugins add --opencode <package>     add an OpenCode plugin (npm name, owner/repo via github:, ...) to
+                                            opencode/opencode.json and deploy it; list, remove and sync take
+                                            --opencode too to only touch OpenCode
 
   balw doctor                           check packages, tools, skills, plugins and deployed configs (read-only)
 
@@ -330,6 +338,16 @@ doctor_configs() {
     done
     doctor_file "herdr config" "$repo_dir/herdr/config.toml" "$xdg/herdr/config.toml"
 
+    doctor_file "opencode.json" "$oc_repo/opencode.json" "$oc_live/opencode.json"
+    doctor_file "opencode cli.json" "$oc_repo/cli.json" "$oc_live/cli.json"
+    doctor_file "opencode AGENTS.md" "$repo_dir/agents/AGENTS.md" "$oc_live/AGENTS.md"
+    for agent in "$oc_repo"/agents/*.md; do
+        doctor_file "opencode agent $(basename "$agent" .md)" "$agent" "$oc_live/agents/$(basename "$agent")"
+    done
+    for agent in "$oc_repo"/plugins/*; do
+        doctor_file "opencode plugin $(basename "$agent")" "$agent" "$oc_live/plugins/$(basename "$agent")"
+    done
+
     # herdr and rtk add hooks to the deployed settings.json, so compare everything except hooks
     local live="$HOME/.claude/settings.json" repo="$repo_dir/claude/settings.json"
     if [[ ! -f "$live" ]]; then
@@ -358,6 +376,8 @@ cmd_doctor() {
     doctor_skills
     echo
     doctor_plugins
+    echo
+    doctor_opencode_plugins
     echo
     doctor_configs
     echo
@@ -435,8 +455,12 @@ cmd_configs() {
         copy_file "$agent" "$HOME/.claude/agents/$(basename "$agent")"
     done
 
-    # Symlinks skills/<name> into ~/.claude/skills; leaves anything else in there alone
+    # Symlinks skills/<name> into ~/.claude/skills; leaves anything else in there alone.
+    # OpenCode discovers ~/.claude/skills itself, so it needs no skills deploy of its own.
     cmd_skills_link
+
+    # OpenCode reads $XDG_CONFIG_HOME/opencode, which also holds service.json (a password), so copy files only
+    cmd_opencode_deploy
 
     # Installs plugins listed in the settings.json copied above
     cmd_plugins_sync
@@ -713,20 +737,25 @@ marketplaces_known() {
     claude plugin marketplace list --json 2>/dev/null | jq -r '.[].name'
 }
 
-# Apply a jq filter to claude/settings.json; extra args go to jq (e.g. --arg).
-edit_repo_settings() { # filter [jq args...]
-    local filter="$1" tmp
-    shift
+# Apply a jq filter to a repo JSON file; extra args go to jq (e.g. --arg).
+edit_repo_json() { # file filter [jq args...]
+    local file="$1" filter="$2" tmp label
+    shift 2
+    label="${file#"$repo_dir"/}"
     tmp="$(mktemp)" || return 1
-    jq "$@" "$filter" "$repo_settings" >"$tmp" || { rm -f "$tmp"; die "could not update claude/settings.json"; }
+    jq "$@" "$filter" "$file" >"$tmp" || { rm -f "$tmp"; die "could not update $label"; }
     if [[ $dry == "1" ]]; then
-        log "would update claude/settings.json:"
-        diff "$repo_settings" "$tmp" | sed 's/^/    /'
+        log "would update $label:"
+        diff "$file" "$tmp" | sed 's/^/    /'
     else
         # cat, not mv: keeps the file in place
-        cat "$tmp" >"$repo_settings"
+        cat "$tmp" >"$file"
     fi
     rm -f "$tmp"
+}
+
+edit_repo_settings() { # filter [jq args...]
+    edit_repo_json "$repo_settings" "$@"
 }
 
 cmd_plugins_sync() {
@@ -852,14 +881,132 @@ doctor_plugins() {
     done <<<"$installed"
 }
 
+# OpenCode config. opencode/ in the repo is deployed by copying files into ~/.config/opencode. Its
+# plugins are the "plugins" array in opencode/opencode.json; OpenCode installs missing packages itself
+# when it starts, so adding one only means editing that file and deploying it. Local plugins
+# (opencode/plugins/*.ts, e.g. rtk) are deployed as files.
+
+cmd_opencode_deploy() {
+    local f
+    execute mkdir -p "$oc_live/agents" "$oc_live/plugins"
+    copy_file "$oc_repo/opencode.json" "$oc_live/opencode.json"
+    copy_file "$oc_repo/cli.json" "$oc_live/cli.json"
+    copy_file "$repo_dir/agents/AGENTS.md" "$oc_live/AGENTS.md"
+    for f in "$oc_repo"/agents/*.md; do
+        [[ -f "$f" ]] || continue
+        copy_file "$f" "$oc_live/agents/$(basename "$f")"
+    done
+    for f in "$oc_repo"/plugins/*; do
+        [[ -f "$f" ]] || continue
+        copy_file "$f" "$oc_live/plugins/$(basename "$f")"
+    done
+}
+
+need_jq() {
+    command -v jq >/dev/null 2>&1 || die "jq not found (balw package add jq)"
+}
+
+oc_plugins_listed() { # package of each entry in opencode/opencode.json
+    jq -r '.plugins // [] | .[] | if type == "object" then .package else . end' "$oc_repo/opencode.json"
+}
+
+oc_plugin_base() { # package spec without its @version, e.g. @acme/x@1.2 -> @acme/x
+    sed -E 's/([^@])@[^@/]*$/\1/' <<<"$1"
+}
+
+oc_plugins_add() {
+    local spec="${1:-}" entry
+    [[ -n "$spec" ]] || die "usage: balw plugins add --opencode <package> (e.g. opencode-acme-plugin or github:acme/plugin)"
+    need_jq
+    while IFS= read -r entry; do
+        [[ "$(oc_plugin_base "$entry")" == "$(oc_plugin_base "$spec")" ]] && die "$entry is already in opencode/opencode.json"
+    done < <(oc_plugins_listed)
+    edit_repo_json "$oc_repo/opencode.json" '.plugins = ((.plugins // []) + [$p])' --arg p "$spec"
+    cmd_opencode_deploy
+    echo "Added $spec. OpenCode installs it on its next start. Review and commit opencode/opencode.json"
+}
+
+oc_plugins_remove() {
+    local plugin="${1:-}" entry match=""
+    [[ -n "$plugin" ]] || die "usage: balw plugins remove --opencode <package>"
+    need_jq
+    while IFS= read -r entry; do
+        if [[ "$entry" == "$plugin" || "$(oc_plugin_base "$entry")" == "$(oc_plugin_base "$plugin")" ]]; then match="$entry"; break; fi
+    done < <(oc_plugins_listed)
+    [[ -n "$match" ]] || die "$plugin is not in opencode/opencode.json"
+    edit_repo_json "$oc_repo/opencode.json" '.plugins |= map(select((if type == "object" then .package else . end) != $p))' --arg p "$match"
+    cmd_opencode_deploy
+    echo "Removed $match. Review and commit opencode/opencode.json"
+}
+
+oc_plugins_list() {
+    need_jq
+    local entry live n=0
+    live="$oc_live/opencode.json"
+    while IFS= read -r entry; do
+        [[ -n "$entry" ]] || continue
+        n=$((n + 1))
+        if [[ -f "$live" ]] && jq -e --arg p "$entry" '[.plugins // [] | .[] | if type == "object" then .package else . end] | index($p)' "$live" >/dev/null; then
+            printf '✓ %s\n' "$entry"
+        else
+            printf '✗ %s (not deployed; balw configs)\n' "$entry"
+        fi
+    done < <(oc_plugins_listed)
+    [[ $n -eq 0 ]] && echo "No plugins in opencode/opencode.json"
+    return 0
+}
+
+doctor_opencode_plugins() {
+    echo "OpenCode plugins"
+    if ! command -v jq >/dev/null 2>&1; then
+        warn "jq not found; skipped OpenCode plugin check"
+        return
+    fi
+    local entry n=0 live="$oc_live/opencode.json"
+    while IFS= read -r entry; do
+        [[ -n "$entry" ]] || continue
+        n=$((n + 1))
+        if [[ -f "$live" ]] && jq -e --arg p "$entry" '[.plugins // [] | .[] | if type == "object" then .package else . end] | index($p)' "$live" >/dev/null; then
+            ok "$entry is deployed"
+        else
+            warn "$entry is not deployed (fix: balw configs)"
+        fi
+    done < <(oc_plugins_listed)
+    [[ $n -eq 0 ]] && ok "No packages in opencode/opencode.json"
+    if [[ -f "$live" ]]; then
+        while IFS= read -r entry; do
+            [[ -n "$entry" ]] || continue
+            oc_plugins_listed | grep -qxF "$entry" || warn "$entry is in the deployed opencode.json but not the repo (fix: balw plugins add --opencode, or balw configs)"
+        done < <(jq -r '.plugins // [] | .[] | if type == "object" then .package else . end' "$live")
+    fi
+}
+
 cmd_plugins() {
-    local sub="${1:-}"
+    local sub="${1:-}" oc="0" claude="1" a rest=()
     shift || true
+    for a in "$@"; do
+        if [[ "$a" == "--opencode" ]]; then oc="1"; else rest+=("$a"); fi
+    done
+    set -- ${rest[@]+"${rest[@]}"}
     case "$sub" in
-        add) cmd_plugins_add "$@" ;;
-        remove | rm) cmd_plugins_remove "$@" ;;
-        list | ls) cmd_plugins_list "$@" ;;
-        sync) cmd_plugins_sync "$@" ;;
+        add)
+            if [[ $oc == "1" ]]; then oc_plugins_add "$@"; else cmd_plugins_add "$@"; fi ;;
+        remove | rm)
+            if [[ $oc == "1" ]]; then oc_plugins_remove "$@"; else cmd_plugins_remove "$@"; fi ;;
+        list | ls)
+            if [[ $oc == "1" ]]; then
+                oc_plugins_list
+            else
+                echo "Claude Code"
+                cmd_plugins_list
+                echo
+                echo "OpenCode"
+                oc_plugins_list
+            fi ;;
+        sync)
+            [[ $oc == "1" ]] && claude="0"
+            [[ $claude == "1" ]] && cmd_plugins_sync
+            cmd_opencode_deploy ;;
         *) usage; exit 1 ;;
     esac
 }
