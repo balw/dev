@@ -8,7 +8,7 @@ My macOS dev environment: dotfiles plus `balw`, a CLI that installs and manages 
 | --- | --- |
 | `balw install` | Install Homebrew if needed, `brew bundle` from `packages/bundle`, then run every script in `installs/` |
 | `balw install <filter>` | Only run `installs/` scripts matching `<filter>` (skips the Brewfile) |
-| `balw configs` | Symlink `.zshrc` and `.config/*`, copy Claude Code and herdr configs, link skills, set up herdr and rtk hooks |
+| `balw configs` | Symlink `.zshrc` and `.config/*`, copy Claude Code and herdr configs, link skills, install plugins, set up herdr and rtk hooks |
 | `balw package add <name> [brew\|cask]` | Install and add to `packages/bundle` (default: `brew`) |
 | `balw package remove <name>` | Remove from `packages/bundle`; asks before uninstalling |
 | `balw package list` | Every listed package with install status |
@@ -19,7 +19,11 @@ My macOS dev environment: dotfiles plus `balw`, a CLI that installs and manages 
 | `balw skills update [name...]` | Refresh locked skills |
 | `balw skills remove <name>` | Delete a skill from `skills/` and the lockfile |
 | `balw skills list` | Locked skills with their source, plus local ones |
-| `balw doctor` | Read-only check of packages, skills and deployed configs |
+| `balw plugins add <source> <plugin>` | Add a Claude Code marketplace, install the plugin, and record both in `claude/settings.json` |
+| `balw plugins remove <plugin>` | Uninstall and remove from `claude/settings.json` |
+| `balw plugins list` | Plugins in `claude/settings.json` with install status |
+| `balw plugins sync` | Add missing marketplaces and install missing plugins (run by `balw configs`) |
+| `balw doctor` | Read-only check of packages, skills, plugins and deployed configs |
 
 Every command takes `--dry` to show what it would do without doing it.
 
@@ -64,13 +68,13 @@ balw package check                # what's listed but not installed
 | Claude Code | `packages/bundle` | `claude/` → `~/.claude/` (see below) |
 | herdr | `packages/bundle` | `herdr/config.toml` → `~/.config/herdr/config.toml` |
 | rtk | `packages/bundle` | — (set up by `balw configs`) |
-| Plannotator | `installs/plannotator` | — |
+| Plannotator | `installs/plannotator` (binary), `balw plugins` (Claude Code plugin) | — |
 | Node (LTS, via fnm; needed by `balw skills`) | `installs/node` | — |
 | fnm, Stow, Composer, Obsidian, Raycast, Nerd Font | `packages/bundle` | — |
 
 ## Checking the setup
 
-`balw doctor` is read-only. It checks that everything in `packages/bundle` is installed, that skills are linked and the lockfile matches `skills/`, that `.zshrc` and `.config/*` are symlinks into the repo, and that copied configs match it (`settings.json` is compared ignoring hooks, since herdr and rtk add those). It exits 1 on a failure and prints warnings for drift. Run it before `balw configs` to see what would be overwritten.
+`balw doctor` is read-only. It checks that everything in `packages/bundle` is installed, that skills are linked and the lockfile matches `skills/`, that plugins in `claude/settings.json` are installed (and flags installed ones that aren't listed), that `.zshrc` and `.config/*` are symlinks into the repo, and that copied configs match it (`settings.json` is compared ignoring hooks, since herdr and rtk add those). It exits 1 on a failure and prints warnings for drift. Run it before `balw configs` to see what would be overwritten.
 
 ## Making changes
 
@@ -115,7 +119,20 @@ balw skills list                            # locked skills with their source, p
 
 The CLI runs in a scratch `$HOME` and only the results are copied into `skills/`. Left alone it would replace the symlinks in `~/.claude/skills` with its own. This needs `npx` and `jq`; `installs/node` sets up Node via fnm during `balw install`.
 
-Plannotator isn't a plain skill (its installer also puts a binary in `~/.local/bin`), so it's an install script, `installs/plannotator`. Rerun `balw install plannotator` to update it.
+## Claude Code plugins
+
+Plugins are listed in `claude/settings.json`, using Claude Code's own settings: `extraKnownMarketplaces` says where they come from and `enabledPlugins` (`"plugin@marketplace": true`) says which to install. Claude Code doesn't install plugins from those settings by itself, so `balw plugins sync` (run by `balw configs`) adds any missing marketplace and installs any missing plugin with the `claude` CLI. It skips what's already there, so it's safe to rerun.
+
+```sh
+balw plugins add backnotprop/plannotator plannotator   # add the marketplace, install, record in claude/settings.json
+balw plugins add claude-plugins-official hookify       # from a marketplace Claude Code already knows
+balw plugins remove plannotator                        # uninstall; also drops the marketplace if nothing else uses it
+balw plugins list                                      # ✓ installed, ✗ missing, ! installed but not listed
+```
+
+`add` and `remove` edit `claude/settings.json`, so commit it afterwards. If you install a plugin from inside Claude Code instead, `balw doctor` flags it; add it with `balw plugins add` or it's turned off by the next `balw configs`.
+
+Plannotator has two parts. Its binary comes from `installs/plannotator` (rerun `balw install plannotator` to update it; the installer also updates the plugin). The Claude Code plugin is in `claude/settings.json` like any other.
 
 ## Claude Code and herdr
 

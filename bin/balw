@@ -16,6 +16,8 @@ unset self self_dir
 bundle="$repo_dir/packages/bundle"
 skills_dir="$repo_dir/skills"
 claude_skills="$HOME/.claude/skills"
+repo_settings="$repo_dir/claude/settings.json"
+live_settings="$HOME/.claude/settings.json"
 skills_lock="$repo_dir/skills/.skill-lock.json"
 dry="0"
 
@@ -70,7 +72,13 @@ Usage: balw [--dry] <command>
   balw skills remove <name>             delete a skill from skills/ and the lockfile
   balw skills list                      locked skills with their source (and unlocked local ones)
 
-  balw doctor                           check packages, tools, skills and deployed configs (read-only)
+  balw plugins add <source> <plugin>    add a Claude Code marketplace (e.g. owner/repo, or the name of a
+                                        known one), install the plugin, and record both in claude/settings.json
+  balw plugins remove <plugin>          uninstall and remove from claude/settings.json
+  balw plugins list                     plugins in claude/settings.json with install status
+  balw plugins sync                     add missing marketplaces and install missing plugins (run by configs)
+
+  balw doctor                           check packages, tools, skills, plugins and deployed configs (read-only)
 
 --dry prints what would happen without installing or editing anything.
 USAGE
@@ -349,6 +357,8 @@ cmd_doctor() {
     echo
     doctor_skills
     echo
+    doctor_plugins
+    echo
     doctor_configs
     echo
     if [[ $doctor_fails -gt 0 ]]; then
@@ -427,6 +437,9 @@ cmd_configs() {
 
     # Symlinks skills/<name> into ~/.claude/skills; leaves anything else in there alone
     cmd_skills_link
+
+    # Installs plugins listed in the settings.json copied above
+    cmd_plugins_sync
 
     # herdr's config dir also holds sockets, logs and sessions, so copy only the config file
     execute mkdir -p "$xdg/herdr"
@@ -671,6 +684,186 @@ cmd_skills() {
     esac
 }
 
+# Claude Code plugins. claude/settings.json is the list: extraKnownMarketplaces says where plugins
+# come from, enabledPlugins ("plugin@marketplace": true) says which to install. `balw configs` deploys
+# that file, but Claude Code doesn't install plugins from it, so sync runs the claude CLI for what's missing.
+
+need_claude() {
+    command -v claude >/dev/null 2>&1 || die "claude not found (balw install)"
+    command -v jq >/dev/null 2>&1 || die "jq not found (balw package add jq)"
+}
+
+plugins_wanted() { # plugin@marketplace ids enabled in claude/settings.json
+    jq -r '.enabledPlugins // {} | to_entries[] | select(.value == true) | .key' "$repo_settings"
+}
+
+plugins_listed() { # every id in claude/settings.json, enabled or not
+    jq -r '.enabledPlugins // {} | keys[]' "$repo_settings"
+}
+
+marketplaces_wanted() { # name<TAB>source for each marketplace declared in claude/settings.json
+    jq -r '.extraKnownMarketplaces // {} | to_entries[] | "\(.key)\t\(.value.source | .repo // .url // .path)"' "$repo_settings"
+}
+
+plugins_installed() { # user-scope plugin ids
+    claude plugin list --json 2>/dev/null | jq -r '.[] | select(.scope == "user") | .id'
+}
+
+marketplaces_known() {
+    claude plugin marketplace list --json 2>/dev/null | jq -r '.[].name'
+}
+
+# Apply a jq filter to claude/settings.json; extra args go to jq (e.g. --arg).
+edit_repo_settings() { # filter [jq args...]
+    local filter="$1" tmp
+    shift
+    tmp="$(mktemp)" || return 1
+    jq "$@" "$filter" "$repo_settings" >"$tmp" || { rm -f "$tmp"; die "could not update claude/settings.json"; }
+    if [[ $dry == "1" ]]; then
+        log "would update claude/settings.json:"
+        diff "$repo_settings" "$tmp" | sed 's/^/    /'
+    else
+        # cat, not mv: keeps the file in place
+        cat "$tmp" >"$repo_settings"
+    fi
+    rm -f "$tmp"
+}
+
+cmd_plugins_sync() {
+    if ! command -v claude >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
+        echo "plugins: claude or jq not found, skipped" >&2
+        return 0
+    fi
+    local known installed name src id added=0 inst=0
+    known="$(marketplaces_known)"
+    while IFS=$'\t' read -r name src; do
+        [[ -n "$name" ]] || continue
+        grep -qxF "$name" <<<"$known" && continue
+        if execute claude plugin marketplace add "$src" </dev/null; then
+            added=$((added + 1))
+        else
+            echo "balw: could not add marketplace $name ($src)" >&2
+        fi
+    done < <(marketplaces_wanted)
+
+    installed="$(plugins_installed)"
+    while IFS= read -r id; do
+        [[ -n "$id" ]] || continue
+        grep -qxF "$id" <<<"$installed" && continue
+        if execute claude plugin install "$id" --scope user </dev/null; then
+            inst=$((inst + 1))
+        else
+            echo "balw: could not install $id" >&2
+        fi
+    done < <(plugins_wanted)
+    echo "plugins: $added marketplaces added, $inst plugins installed"
+}
+
+cmd_plugins_add() {
+    local source="${1:-}" plugin="${2:-}" name id entry
+    [[ -n "$source" && -n "$plugin" ]] || die "usage: balw plugins add <source> <plugin> (e.g. backnotprop/plannotator plannotator)"
+    need_claude
+
+    if marketplaces_known | grep -qxF "$source"; then
+        name="$source"
+    elif [[ $dry == "1" ]]; then
+        log "would run: claude plugin marketplace add $source, install $plugin from it, and record both in claude/settings.json"
+        return 0
+    else
+        name="$(claude plugin marketplace add "$source" --json </dev/null | tail -1 | jq -r 'select(.outcome == "ok") | .marketplace // empty')"
+        [[ -n "$name" ]] || die "could not add marketplace $source"
+    fi
+
+    id="${plugin%@*}@$name"
+    execute claude plugin install "$id" --scope user </dev/null || die "install of $id failed; claude/settings.json unchanged"
+
+    # Record the marketplace exactly as Claude Code declared it; built-in ones aren't declared
+    entry="$(jq -c --arg n "$name" '.extraKnownMarketplaces[$n] // empty' "$live_settings" 2>/dev/null)"
+    if [[ -n "$entry" ]]; then
+        edit_repo_settings '.extraKnownMarketplaces[$n] = $e | .enabledPlugins[$id] = true' \
+            --arg n "$name" --argjson e "$entry" --arg id "$id"
+    else
+        edit_repo_settings '.enabledPlugins[$id] = true' --arg id "$id"
+    fi
+    echo "Added $id. Review and commit claude/settings.json"
+}
+
+cmd_plugins_remove() {
+    local plugin="${1:-}" id mkt
+    [[ -n "$plugin" ]] || die "usage: balw plugins remove <plugin>"
+    need_claude
+    id="$(plugins_listed | awk -v p="$plugin" '$0 == p || index($0, p "@") == 1' | head -1)"
+    [[ -n "$id" ]] || die "$plugin is not in claude/settings.json"
+    mkt="${id##*@}"
+
+    if plugins_installed | grep -qxF "$id"; then
+        execute claude plugin uninstall "$id" --scope user </dev/null || die "uninstall of $id failed; claude/settings.json unchanged"
+    fi
+
+    local tidy='| if .enabledPlugins == {} then del(.enabledPlugins) else . end | if .extraKnownMarketplaces == {} then del(.extraKnownMarketplaces) else . end'
+    # Drop the marketplace too once no other plugin in the list uses it
+    if jq -e --arg id "$id" --arg m "$mkt" \
+        '(.extraKnownMarketplaces // {} | has($m)) and ([.enabledPlugins // {} | keys[] | select(. != $id and endswith("@" + $m))] | length == 0)' \
+        "$repo_settings" >/dev/null; then
+        edit_repo_settings "del(.enabledPlugins[\$id], .extraKnownMarketplaces[\$m]) $tidy" --arg id "$id" --arg m "$mkt"
+        execute claude plugin marketplace remove "$mkt" </dev/null || echo "balw: could not remove marketplace $mkt" >&2
+    else
+        edit_repo_settings "del(.enabledPlugins[\$id]) $tidy" --arg id "$id"
+    fi
+    echo "Removed $id. Review and commit claude/settings.json"
+}
+
+cmd_plugins_list() {
+    need_claude
+    local installed listed id mark n=0
+    installed="$(plugins_installed)"
+    listed="$(plugins_listed)"
+    while IFS= read -r id; do
+        [[ -n "$id" ]] || continue
+        n=$((n + 1))
+        if grep -qxF "$id" <<<"$installed"; then mark="✓"; else mark="✗"; fi
+        printf '%s %s\n' "$mark" "$id"
+    done < <(plugins_wanted)
+    [[ $n -eq 0 ]] && echo "No plugins in claude/settings.json"
+    while IFS= read -r id; do
+        [[ -n "$id" ]] || continue
+        grep -qxF "$id" <<<"$listed" || printf '! %s (installed, not in claude/settings.json)\n' "$id"
+    done <<<"$installed"
+}
+
+doctor_plugins() {
+    echo "Plugins"
+    if ! command -v claude >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
+        warn "claude or jq not found; skipped plugin check"
+        return
+    fi
+    local installed listed id n=0
+    installed="$(plugins_installed)"
+    listed="$(plugins_listed)"
+    while IFS= read -r id; do
+        [[ -n "$id" ]] || continue
+        n=$((n + 1))
+        if grep -qxF "$id" <<<"$installed"; then ok "$id is installed"; else warn "$id is not installed (fix: balw plugins sync)"; fi
+    done < <(plugins_wanted)
+    [[ $n -eq 0 ]] && ok "No plugins in claude/settings.json"
+    while IFS= read -r id; do
+        [[ -n "$id" ]] || continue
+        grep -qxF "$id" <<<"$listed" || warn "$id is installed but not in claude/settings.json (fix: balw plugins add, or claude plugin uninstall $id)"
+    done <<<"$installed"
+}
+
+cmd_plugins() {
+    local sub="${1:-}"
+    shift || true
+    case "$sub" in
+        add) cmd_plugins_add "$@" ;;
+        remove | rm) cmd_plugins_remove "$@" ;;
+        list | ls) cmd_plugins_list "$@" ;;
+        sync) cmd_plugins_sync "$@" ;;
+        *) usage; exit 1 ;;
+    esac
+}
+
 args=()
 for a in "$@"; do
     if [[ "$a" == "--dry" ]]; then dry="1"; else args+=("$a"); fi
@@ -684,6 +877,7 @@ case "$cmd" in
     configs | config) cmd_configs ;;
     package | pkg) cmd_package "$@" ;;
     skills | skill) cmd_skills "$@" ;;
+    plugins | plugin) cmd_plugins "$@" ;;
     doctor) cmd_doctor ;;
     help | -h | --help | "") usage ;;
     *) usage; exit 1 ;;
