@@ -1,5 +1,17 @@
 {
-  "timeFormat": "24-hour",
+  "env": {
+    "ENABLE_TOOL_SEARCH": "true",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-5",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-5-5"
+  },
+  "model": "opus",
+  "statusLine": {
+    "type": "command",
+    "command": "bash ~/.claude/statusline-command.sh"
+  },
+  "effortLevel": "medium",
   "theme": "dark-ansi",
+  "timeFormat": "24-hour",
   "editorMode": "normal"
 }

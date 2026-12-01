@@ -13,18 +13,16 @@ Personal macOS dev-environment dotfiles. The repo lives at `~/dev` (`.zshrc` har
   - `.config/.zshrc` → `~/.zshrc`
   - `.config/starship.toml` → `$XDG_CONFIG_HOME/starship.toml`
   - every directory in `.config/` → `$XDG_CONFIG_HOME/<dir>`, **replacing** the existing directory (`rm -rf` then `cp -r`)
-  - `claude/settings.json` → `~/.claude/settings.json`
+  - `claude/settings.json` → `~/.claude/settings.json`, `claude/statusline-command.sh` → `~/.claude/statusline-command.sh` (the script its `statusLine` setting runs)
   - `claude/CLAUDE.md` → `~/.claude/CLAUDE.md`, `agents/AGENTS.md` → `~/.claude/AGENTS.md`, `claude/agents/*.md` → `~/.claude/agents/`
   - each folder in `skills/` → symlink at `~/.claude/skills/<name>` via `balw skills link`; only links into this repo are touched, real directories and foreign links are skipped with a warning
-  - `opencode/opencode.json`, `agents/AGENTS.md` and `opencode/agents/*.md` → `$XDG_CONFIG_HOME/opencode/`
-  - `herdr/config.toml` → `$XDG_CONFIG_HOME/herdr/config.toml`, then `herdr integration install claude` and `opencode` (if herdr is installed)
-  - `rtk init -g --auto-patch` and `rtk init -g --opencode --auto-patch` (if rtk is installed): adds rtk's Bash hook to `~/.claude/settings.json`, writes `~/.claude/RTK.md`, and installs rtk's opencode plugin
+  - `herdr/config.toml` → `$XDG_CONFIG_HOME/herdr/config.toml`, then `herdr integration install claude` (if herdr is installed)
+  - `rtk init -g --auto-patch` (if rtk is installed): adds rtk's Bash hook to `~/.claude/settings.json` and writes `~/.claude/RTK.md`
 - `.config/` — the configs themselves: zsh, starship, tmux, ghostty, aerospace.
 - `claude/` — Claude Code user config. Kept outside `.config/` because Claude Code reads `~/.claude`, and `update-configs` would otherwise copy it to `~/.config/claude`. Only copy specific files into `~/.claude` — never replace the whole directory, it holds sessions, history and credentials.
-- `agents/AGENTS.md` — my **global** instructions for coding agents, shared by Claude Code and opencode. Not to be confused with this file, which only describes this repo. Keep it tool-neutral; tool-specific setup belongs in `claude/` or `opencode/`.
+- `agents/AGENTS.md` — my **global** instructions for coding agents, imported by `claude/CLAUDE.md`. Not to be confused with this file, which only describes this repo. Keep it tool-neutral; tool-specific setup belongs in `claude/`.
 - `claude/CLAUDE.md` — just `@AGENTS.md` and `@RTK.md`. Claude Code only reads `~/.claude/CLAUDE.md` globally, so this imports the shared file. Keep the `@RTK.md` line.
-- `claude/agents/`, `opencode/agents/` — subagents per tool (different frontmatter formats). Keep the instruction body of agents that exist in both identical.
-- `opencode/` — opencode config. Only specific files are copied; `~/.config/opencode` also holds plugins and node_modules.
+- `claude/agents/` — Claude Code subagents.
 - `herdr/` — herdr (terminal agent multiplexer) config. Kept outside `.config/` because `~/.config/herdr` also holds sockets, logs and session snapshots that a directory replace would wipe.
 - `skills/` — my agent skills, one folder per skill with a `SKILL.md`. Symlinked into `~/.claude/skills`, so edit them here.
 - `zinit/` — zinit plugin manager clone, created by `.zshrc` on first shell start. Gitignored; don't edit.

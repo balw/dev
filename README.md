@@ -49,7 +49,6 @@ Brew formulas and casks live in `packages/bundle`, a Brewfile that `balw package
 | Ghostty | `packages/bundle` | `.config/ghostty/` |
 | AeroSpace | `packages/bundle` | `.config/aerospace/` |
 | Claude Code | `packages/bundle` | `claude/` → `~/.claude/` (see below) |
-| opencode | `installs/opencode` | `opencode/` → `~/.config/opencode/` |
 | herdr | `packages/bundle` | `herdr/config.toml` → `~/.config/herdr/config.toml` |
 | rtk | `packages/bundle` | — (set up by `update-configs`) |
 | Plannotator | `installs/plannotator` | — |
@@ -71,14 +70,11 @@ Edit files in this repo, then run `./update-configs`. Don't edit the copies in `
 
 ## Agent instructions and subagents
 
-`agents/AGENTS.md` holds my global instructions for coding agents. Claude Code and opencode both use it:
-
-- opencode reads it directly as `~/.config/opencode/AGENTS.md`.
-- Claude Code only reads `~/.claude/CLAUDE.md` globally, so `claude/CLAUDE.md` imports it with `@AGENTS.md` (plus `@RTK.md` for rtk).
+`agents/AGENTS.md` holds my global instructions for coding agents, kept tool-neutral. Claude Code only reads `~/.claude/CLAUDE.md` globally, so `claude/CLAUDE.md` imports it with `@AGENTS.md` (plus `@RTK.md` for rtk).
 
 (The `AGENTS.md` in the repo root is different: it describes this repo for agents working on it.)
 
-Subagents live in `claude/agents/` and `opencode/agents/`. The two tools use different file formats, so each agent has a copy per tool with the same instructions. `verify` runs tests, builds and lint checks without editing code; Claude's copy uses Haiku 5.5.
+Subagents live in `claude/agents/`. `verify` runs tests, builds and lint checks without editing code, using Haiku 5.5.
 
 ## Claude Code and rtk
 
@@ -87,8 +83,6 @@ Subagents live in `claude/agents/` and `opencode/agents/`. The two tools use dif
 `update-configs` runs `rtk init -g --auto-patch`, which adds a hook to `~/.claude/settings.json` and writes `~/.claude/RTK.md` (referenced from `~/.claude/CLAUDE.md`). Restart Claude Code afterwards. `rtk gain` shows how many tokens it has saved.
 
 It only affects Bash commands, not Claude's built-in Read, Grep and Glob tools.
-
-opencode gets rtk's plugin (`rtk init -g --opencode`) and reads the same `RTK.md` through `instructions` in `opencode/opencode.json`.
 
 ## Claude Code skills
 
@@ -109,9 +103,9 @@ The CLI runs in a scratch `$HOME` and only the results are copied into `skills/`
 
 Plannotator isn't a plain skill (its installer also puts a binary in `~/.local/bin`), so it's an install script, `installs/plannotator`. Rerun `./install-pkgs plannotator` to update it.
 
-## Claude Code, opencode and herdr
+## Claude Code and herdr
 
-`update-configs` copies `claude/settings.json` to `~/.claude/settings.json`, then runs `herdr integration install claude` and `herdr integration install opencode`. These let herdr track Claude and opencode sessions running in its panes.
+`update-configs` copies `claude/settings.json` and `claude/statusline-command.sh` (the status line script it points to) into `~/.claude/`, then runs `herdr integration install claude`, which lets herdr track Claude sessions running in its panes.
 
 The hook isn't stored in `claude/settings.json` because it contains a path specific to the machine. It's added back every time `update-configs` runs, along with rtk's hook, so your live `settings.json` will have more entries than the repo copy.
 

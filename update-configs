@@ -67,6 +67,7 @@ copy_dir .config "$XDG_CONFIG_HOME"
 execute mkdir -p "$HOME/.claude"
 copy_file "$script_dir/claude/settings.json" "$HOME/.claude/settings.json"
 copy_file "$script_dir/claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
+copy_file "$script_dir/claude/statusline-command.sh" "$HOME/.claude/statusline-command.sh"
 copy_file "$script_dir/agents/AGENTS.md" "$HOME/.claude/AGENTS.md"
 
 execute mkdir -p "$HOME/.claude/agents"

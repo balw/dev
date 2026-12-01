@@ -291,6 +291,7 @@ doctor_configs() {
     done
 
     doctor_file "claude/CLAUDE.md" "$script_dir/claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
+    doctor_file "statusline-command.sh" "$script_dir/claude/statusline-command.sh" "$HOME/.claude/statusline-command.sh"
     doctor_file "agents/AGENTS.md" "$script_dir/agents/AGENTS.md" "$HOME/.claude/AGENTS.md"
     for agent in "$script_dir"/claude/agents/*.md; do
         doctor_file "agent $(basename "$agent" .md)" "$agent" "$HOME/.claude/agents/$(basename "$agent")"
