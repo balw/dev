@@ -22,7 +22,7 @@ Personal macOS dotfiles. The repo must live at `~/dev` (`.zshrc` hardcodes `~/de
 
 - The repo is the source of truth. Symlinked configs edit the repo directly (check `git diff`); copied ones get overwritten by `balw configs`.
 - Never replace `~/.claude` or `~/.config/herdr` wholesale — they hold sessions, credentials, sockets and logs. Copy individual files only. That's why `claude/` and `herdr/` live outside `.config/`.
-- Claude Code rewrites `~/.claude/settings.json` when settings change in-app. Copy those changes into `claude/settings.json` before running `balw configs` (`balw doctor` shows the diff).
+- Claude Code rewrites `~/.claude/settings.json` when settings change in-app. Copy those changes into `claude/settings.json` before running `balw configs` (`balw doctor` shows the diff). Settings for one machine only (e.g. work env vars) go in `~/.claude/settings.machine.json`, never the repo; `balw configs` merges it over the copied `settings.json` and `doctor` expects it.
 - Don't commit the herdr or rtk hooks to `claude/settings.json`, or commit `RTK.md`. Both contain machine-generated content that `balw configs` regenerates.
 - Third-party skills: `balw skills add <source> <skill>` / `balw skills update`, then commit the `skills/` diff. Don't run the `skills` CLI directly; it replaces the symlinks in `~/.claude/skills`. Skills with their own installer go in `installs/`.
 - Claude Code plugins: `balw plugins add <source> <plugin>` / `balw plugins remove <plugin>`, then commit `claude/settings.json`. The list is its `extraKnownMarketplaces` and `enabledPlugins` keys; don't keep a separate list.

@@ -18,6 +18,8 @@ skills_dir="$repo_dir/skills"
 claude_skills="$HOME/.claude/skills"
 repo_settings="$repo_dir/claude/settings.json"
 live_settings="$HOME/.claude/settings.json"
+# Machine-only Claude Code settings (e.g. work env vars), merged over the repo's; never in the repo
+machine_settings="$HOME/.claude/settings.machine.json"
 oc_repo="$repo_dir/opencode"
 oc_live="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
 skills_lock="$repo_dir/skills/.skill-lock.json"
@@ -348,18 +350,19 @@ doctor_configs() {
         doctor_file "opencode plugin $(basename "$agent")" "$agent" "$oc_live/plugins/$(basename "$agent")"
     done
 
-    # herdr and rtk add hooks to the deployed settings.json, so compare everything except hooks
-    local live="$HOME/.claude/settings.json" repo="$repo_dir/claude/settings.json"
+    # herdr and rtk add hooks to the deployed settings.json, so compare everything except hooks.
+    # settings.machine.json holds machine-only settings that configs merges in, so expect those too.
+    local live="$live_settings"
     if [[ ! -f "$live" ]]; then
         warn "settings.json is not deployed (fix: balw configs)"
     elif ! command -v jq >/dev/null 2>&1; then
         warn "jq not found; skipped settings.json comparison"
-    elif [[ "$(jq -S 'del(.hooks)' "$live")" == "$(jq -S 'del(.hooks)' "$repo")" ]]; then
+    elif [[ "$(jq -S 'del(.hooks)' "$live")" == "$(expected_settings)" ]]; then
         ok "settings.json matches (ignoring hooks)"
     else
-        warn "settings.json differs from the repo; a setting changed in-app? Copy it into claude/settings.json before balw configs, or it is overwritten"
-        echo "      (< deployed, > repo)"
-        diff <(jq -S 'del(.hooks)' "$live") <(jq -S 'del(.hooks)' "$repo") | sed 's/^/      /' | head -20
+        warn "settings.json differs from the repo; a setting changed in-app? Copy it into claude/settings.json (or ~/.claude/settings.machine.json for this machine only) before balw configs, or it is overwritten"
+        echo "      (< deployed, > repo + settings.machine.json)"
+        diff <(jq -S 'del(.hooks)' "$live") <(expected_settings) | sed 's/^/      /' | head -20
     fi
 
     if command -v rtk >/dev/null 2>&1; then
@@ -427,6 +430,20 @@ copy_file() { # from to
     execute cp "$1" "$2"
 }
 
+expected_settings() { # repo settings with machine settings merged over them, hooks removed, sorted
+    if [[ -f "$machine_settings" ]]; then
+        jq -S -s '(.[0] * .[1]) | del(.hooks)' "$repo_settings" "$machine_settings"
+    else
+        jq -S 'del(.hooks)' "$repo_settings"
+    fi
+}
+
+merge_machine_settings() { # merge settings.machine.json into the deployed settings.json
+    local merged
+    merged="$(jq -s '.[0] * .[1]' "$live_settings" "$machine_settings")" || return 1
+    printf '%s\n' "$merged" >"$live_settings"
+}
+
 cmd_configs() {
     local xdg="${XDG_CONFIG_HOME:-$HOME/.config}" item agent
 
@@ -447,6 +464,10 @@ cmd_configs() {
     # Claude Code reads ~/.claude, not $XDG_CONFIG_HOME
     execute mkdir -p "$HOME/.claude/agents"
     copy_file "$repo_dir/claude/settings.json" "$HOME/.claude/settings.json"
+    if [[ -f "$machine_settings" ]]; then
+        command -v jq >/dev/null 2>&1 || die "jq not found; needed to merge $machine_settings"
+        execute merge_machine_settings
+    fi
     copy_file "$repo_dir/claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
     copy_file "$repo_dir/claude/statusline-command.sh" "$HOME/.claude/statusline-command.sh"
     copy_file "$repo_dir/agents/AGENTS.md" "$HOME/.claude/AGENTS.md"
