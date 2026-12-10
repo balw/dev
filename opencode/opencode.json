@@ -6,5 +6,7 @@
     { "action": "provider.use", "resource": "google-vertex", "effect": "allow" },
     { "action": "provider.use", "resource": "github-copilot", "effect": "allow" }
   ],
-  "plugins": []
+  "plugins": [
+    "@plannotator/opencode@latest"
+  ]
 }
